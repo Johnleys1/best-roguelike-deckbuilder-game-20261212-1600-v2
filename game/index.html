@@ -1,0 +1,942 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Perihelion Archive</title>
+<style>
+html,body{margin:0;height:100%;background:#03040d;overflow:hidden}
+body{display:flex;align-items:center;justify-content:center;font-family:Georgia,serif}
+canvas{display:block;box-shadow:0 0 80px #123a5a66;cursor:pointer;touch-action:manipulation}
+</style></head><body>
+<canvas id="cv" width="1280" height="720" aria-label="Perihelion Archive game"></canvas>
+<script>
+"use strict";
+const cv=document.getElementById('cv'),ctx=cv.getContext('2d');
+let W=1280,H=720,mouse={x:0,y:0},buttons=[],hoverBtn=null,time=0,shake=0,flash=0;
+function fit(){const s=Math.min(innerWidth/W,innerHeight/H);cv.style.width=(W*s)+'px';cv.style.height=(H*s)+'px';}
+addEventListener('resize',fit);fit();
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v)),lerp=(a,b,t)=>a+(b-a)*t;
+function hashSeed(s){let h=2166136261;for(let i=0;i<String(s).length;i++){h^=String(s).charCodeAt(i);h=Math.imul(h,16777619);}return h>>>0;}
+function mulberry(seed){let a=hashSeed(seed);return function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};}
+let visRng=mulberry('perihelion-stars');
+const STARS=Array.from({length:260},()=>({x:visRng()*W,y:visRng()*560,r:visRng()*1.8+.4,p:visRng()*6.28,c:visRng()}));
+const NEB=Array.from({length:16},()=>({x:visRng()*W,y:visRng()*520,r:90+visRng()*190,h:visRng()}));
+function rr(x,y,w,h,r){ctx.beginPath();ctx.moveTo(x+r,y);ctx.arcTo(x+w,y,x+w,y+h,r);ctx.arcTo(x+w,y+h,x,y+h,r);ctx.arcTo(x,y+h,x,y,r);ctx.arcTo(x,y,x+w,y,r);ctx.closePath();}
+function panel(x,y,w,h,fill='rgba(8,12,34,.88)',stroke='rgba(103,232,249,.35)'){ctx.save();ctx.shadowColor='rgba(0,0,0,.55)';ctx.shadowBlur=18;ctx.shadowOffsetY=6;rr(x,y,w,h,14);ctx.fillStyle=fill;ctx.fill();ctx.shadowBlur=0;ctx.strokeStyle=stroke;ctx.lineWidth=1.4;ctx.stroke();rr(x+5,y+5,w-10,h-10,10);ctx.strokeStyle='rgba(255,255,255,.06)';ctx.stroke();ctx.restore();}
+function txt(s,x,y,size=16,color='#e8f6ff',align='left',bold=false,font='Georgia'){ctx.fillStyle=color;ctx.font=(bold?'700 ':'')+size+'px '+font+',serif';ctx.textAlign=align;ctx.textBaseline='alphabetic';ctx.fillText(String(s),x,y);}
+function wrap(s,x,y,w,size=13,color='#cfe9ff',lh=16,align='left',bold=false){ctx.font=(bold?'700 ':'')+size+'px Georgia,serif';const words=String(s).split(/\s+/);let line='',yy=y;for(const word of words){const t=line?line+' '+word:word;if(ctx.measureText(t).width>w&&line){txt(line,align==='center'?x+w/2:x,yy,size,color,align,bold);line=word;yy+=lh;}else line=t;}if(line)txt(line,align==='center'?x+w/2:x,yy,size,color,align,bold);return yy;}
+function btn(x,y,w,h,label,cb,o={}){const hov=mouse.x>=x&&mouse.x<=x+w&&mouse.y>=y&&mouse.y<=y+h;buttons.push({x,y,w,h,cb,dis:o.dis});ctx.save();rr(x,y,w,h,o.r||10);const g=ctx.createLinearGradient(x,y,x,y+h);if(o.dis){g.addColorStop(0,'#23283d');g.addColorStop(1,'#141827');}else if(o.gold){g.addColorStop(0,hov?'#ffe9a8':'#e8c877');g.addColorStop(1,hov?'#c99b3f':'#9a742e');}else{g.addColorStop(0,hov?'#1d4e6e':'#142c52');g.addColorStop(1,hov?'#12365c':'#0a1836');}ctx.fillStyle=g;ctx.fill();ctx.strokeStyle=o.dis?'#3a4055':(o.gold?'#fff0bd':'#67e8f9aa');ctx.lineWidth=hov?2:1.2;ctx.stroke();if(hov&&!o.dis){ctx.shadowColor='#67e8f9';ctx.shadowBlur=14;ctx.stroke();}ctx.restore();txt(label,x+w/2,y+h/2+(o.size||15)/2.7,o.size||15,o.dis?'#77809a':(o.gold?'#2a1c05':'#eaf8ff'),'center',true);return hov;}
+function orb(x,y,r,fill,stroke='#dff9ff'){const g=ctx.createRadialGradient(x-r*.35,y-r*.4,r*.1,x,y,r);g.addColorStop(0,'#ffffff');g.addColorStop(.35,fill);g.addColorStop(1,'#071026');ctx.beginPath();ctx.arc(x,y,r,0,6.29);ctx.fillStyle=g;ctx.fill();ctx.strokeStyle=stroke;ctx.lineWidth=1.4;ctx.stroke();}
+function diamond(x,y,r,color){ctx.save();ctx.translate(x,y);ctx.rotate(Math.PI/4);ctx.fillStyle=color;ctx.fillRect(-r,-r,r*2,r*2);ctx.strokeStyle='#ffffffaa';ctx.strokeRect(-r,-r,r*2,r*2);ctx.restore();}
+
+/* ---------- content ---------- */
+const ARCH={
+ Orbit:{c:'#38e1ff',icon:'◎',desc:'Retain & ordered combos'},
+ Gravity:{c:'#a78bfa',icon:'◉',desc:'Mark, Weak, Vulnerable'},
+ Nova:{c:'#ffb35c',icon:'✦',desc:'Exhaust & burst'},
+ Chrono:{c:'#5cf2c8',icon:'◷',desc:'Draw & energy'},
+ Prism:{c:'#f0abfc',icon:'◇',desc:'Block, reflect, scaling'},
+ Starter:{c:'#e8c877',icon:'☉',desc:'Signature'} };
+const CHARS=[
+ {id:'vespera',name:'Vespera Quill',title:'Keeper of Returning Orbits',hp:78,energy:3,color:'#38e1ff',passive:'Orbit cards you Retain gain +2 damage or Block.',style:'Patient combos · Orbit / Prism',sig:['perihelion-step','returning-comet','quill-of-apogee']},
+ {id:'orison',name:'Orison Vale',title:'Cartographer of Heavy Stars',hp:86,energy:3,color:'#a78bfa',passive:'First Marked enemy each turn takes +4 from your attacks.',style:'Control & debuffs · Gravity / Chrono',sig:['gravity-well','vale-s-cartography','heavy-star']},
+ {id:'solenne',name:'Solenne Ash',title:'Archivist of the Last Nova',hp:70,energy:4,color:'#ffb35c',passive:'When you Exhaust a card, gain 3 Block. Start with 4 Energy.',style:'Explosive burst · Nova / Chrono',sig:['ashen-supernova','solenne-s-fuse','ember-index']}];
+const DIFFS=[{name:'Stargazer',hp:.85,dmg:.85,reward:1,score:1},{name:'Archivist',hp:1,dmg:1,reward:1.15,score:1.25},{name:'Perihelion',hp:1.18,dmg:1.15,reward:1.35,score:1.6},{name:'Event Horizon',hp:1.38,dmg:1.32,reward:1.6,score:2.1}];
+const CARD_NAMES={
+ Orbit:['Apogee Strike','Returning Comet','Elliptical Guard','Second Perihelion','Orbital Resonance','Tidal Lock','Kepler Waltz','Apsis Engine','Ring Shepherd','Gravitational Slingshot','Eternal Return','Lagrange Bastion','The Long Orbit'],
+ Gravity:['Mark of Mass','Crushing Zenith','Weakening Eclipse','Event Horizon','Tidal Shear','Singularity Grasp','Frail Constellation','Orbital Decay','Blackglass Verdict','Collapse Vector','Dark Matter Snare','Absolute Down','Newton’s Regret'],
+ Nova:['Starfire Bolt','Supernova Bloom','Ashen Comet','Core Breach','Solar Flare','Antimatter Kiss','Nova Requiem','Burning Archive','White Dwarf Heart','Gamma Confession','Ignition Prayer','Final Brightness','The Tenth Sun'],
+ Chrono:['Borrowed Minute','Archive Dive','Retrograde Draw','Hourglass Engine','Yesterday’s Hand','Temporal Refund','Clockwork Orrery','Skip the Eclipse','Mnemonic Star','Rewind the Sky','Infinite Index','Second Dawn','Time Enough'],
+ Prism:['Prism Guard','Refracted Blow','Mirror Constellation','Aegis of Angles','Thornlight','Crystal Observatory','Rainbow Bastion','Reflective Orbit','Facet Storm','Diamond Meridian','Unbroken Spectrum','Cathedral of Glass','Perfect Refraction']};
+let DEFS={};
+function defCard(id,name,arch,rarity,cost,type,f){DEFS[id]={id,name,arch,rarity,cost,type,...f};return DEFS[id];}
+defCard('star-chart-strike','Star-Chart Strike','Starter','common',1,'Attack',{d:6});
+defCard('observatory-guard','Observatory Guard','Starter','common',1,'Skill',{b:6});
+defCard('perihelion-step','Perihelion Step','Starter','uncommon',1,'Skill',{b:5,dr:1,retain:1});
+defCard('returning-comet','Returning Comet','Starter','uncommon',1,'Attack',{d:7,retain:1});
+defCard('quill-of-apogee','Quill of Apogee','Starter','rare',1,'Power',{str:1,dex:1,exhaust:1});
+defCard('gravity-well','Gravity Well','Starter','uncommon',1,'Skill',{mark:2,weak:1});
+defCard('vale-s-cartography','Vale’s Cartography','Starter','uncommon',0,'Skill',{dr:2,exhaust:1});
+defCard('heavy-star','Heavy Star','Starter','rare',2,'Attack',{d:11,vul:1});
+defCard('ashen-supernova','Ashen Supernova','Starter','rare',2,'Attack',{d:14,aoe:1,exhaust:1});
+defCard('solenne-s-fuse','Solenne’s Fuse','Starter','uncommon',0,'Skill',{en:1,starSelf:0,exhaust:1});
+defCard('ember-index','Ember Index','Starter','uncommon',1,'Attack',{d:5,star:3});
+defCard('curse-of-static','Curse of Static','Starter','common',1,'Curse',{curse:1,exhaust:1});
+defCard('dust-in-the-lens','Dust in the Lens','Starter','common',1,'Status',{curse:1});
+(function buildPool(){
+ const pat=[
+  {cost:1,type:'Attack',d:9},{cost:1,type:'Skill',b:9},{cost:1,type:'Attack',d:5,hits:2},
+  {cost:0,type:'Skill',dr:1},{cost:2,type:'Attack',d:12},{cost:1,type:'Skill',b:6,dr:1},
+  {cost:2,type:'Power',str:2,exhaust:1},{cost:1,type:'Attack',d:7,b:5},{cost:2,type:'Skill',b:14},
+  {cost:1,type:'Attack',d:6,aoe:1},{cost:3,type:'Attack',d:19},{cost:2,type:'Power',dex:2,thorns:2,exhaust:1},
+  {cost:2,type:'Attack',d:13,dr:2}];
+ for(const arch of Object.keys(CARD_NAMES)){
+  CARD_NAMES[arch].forEach((name,i)=>{
+   const f={...pat[i]},rarity=i<6?'common':(i<10?'uncommon':'rare');
+   if(arch==='Orbit'){if(i%3===0)f.retain=1;if(i===4)f.d=13;if(i===10)f.retain=1;}
+   if(arch==='Gravity'){if(f.d)f.mark=1;if(i%3===1)f.weak=1;if(i%4===2)f.vul=1;if(i===6){delete f.str;f.slow=2;}}
+   if(arch==='Nova'){if(f.d)f.star=(i%3)+2;if(i%3===2)f.exhaust=1;if(i===10)f.aoe=1;}
+   if(arch==='Chrono'){if(i%3===0)f.dr=(f.dr||0)+1;if(i===3)f.en=1;if(i===7)f.en=1;if(i===11){delete f.dex;f.en=1;f.dr=1;}}
+   if(arch==='Prism'){if(f.b)f.b+=3;if(i%3===1)f.thorns=2;if(i===6){delete f.str;f.thorns=4;}if(i===8)f.reflect=1;}
+   if(rarity==='rare'&&f.d)f.d+=3;
+   defCard(arch.toLowerCase()+'-'+i,name,arch,rarity,f.cost,f.type,f);
+  });
+ }
+})();
+const POOL=Object.values(DEFS).filter(c=>c.arch!=='Starter');
+function eff(inst){const base=DEFS[inst.id],c={...base,up:inst.up};if(inst.up){if(c.d)c.d+=Math.ceil(c.d*.25)+1;if(c.b)c.b+=3;if(c.dr&&c.type!=='Power')c.dr+=0;if(c.mark)c.mark+=1;if(c.star)c.star+=2;if(c.str)c.str+=1;if(c.dex)c.dex+=1;if(c.thorns)c.thorns+=2;if(c.cost>=2&&c.rarity==='rare')c.cost-=0;}return c;}
+function cardText(c){const p=[];if(c.curse)p.push('Unplayable burden. '+(c.exhaust?'Exhaust.':'Stays in your deck.'));
+ if(c.d)p.push(`Deal ${c.d} damage${c.hits>1?' × '+c.hits:''}${c.aoe?' to ALL enemies':''}.`);
+ if(c.b)p.push(`Gain ${c.b} Block.`);if(c.dr)p.push(`Draw ${c.dr}.`);if(c.en)p.push(`Gain ${c.en} Energy.`);
+ if(c.mark)p.push(`Apply ${c.mark} Marked.`);if(c.weak)p.push(`Apply ${c.weak} Weak.`);if(c.vul)p.push(`Apply ${c.vul} Vulnerable.`);
+ if(c.slow)p.push(`Apply ${c.slow} Slow.`);if(c.star)p.push(`Apply ${c.star} Starfire.`);
+ if(c.str)p.push(`Gain ${c.str} Strength.`);if(c.dex)p.push(`Gain ${c.dex} Dexterity.`);if(c.thorns)p.push(`Gain ${c.thorns} Reflect.`);
+ if(c.reflect)p.push('Reflect next hit.');if(c.retain)p.push('Retain.');if(c.exhaust)p.push('Exhaust.');
+ return p.join(' ')||'A quiet page in the archive.';}
+
+/* ---------- enemies / relics / events ---------- */
+const ENEMY_NAMES=['Astrolabe Warden','Tailfire Comet','Eclipse Golem','Nebula Roc','Zodiac Engine','Void Moth','Parallax Hound','Sextant Revenant','Meteor Shepherd','Ion Wraith','Orrery Knight','Quasar Leech','Lunar Tidemother','Starless Choir','Cinder Astronomer','Ringworld Serpent','Polaris Duelist','Darkroom Horror'];
+const ENEMIES=ENEMY_NAMES.map((name,i)=>({id:'e'+i,name,form:i%9,hp:34+i*3+(i%4)*5,dmg:6+Math.floor(i/3),kind:'normal',
+ desc:['Guards a brass sky that no longer turns.','It fell for a thousand years and resents stopping.','Its shadow has its own gravity.','Wings made of cold gas and old light.','Twelve gears, one hunger.','It eats the space between stars.','It is always slightly beside itself.','It measures angles in your bones.','It herds falling fire.','A storm that learned your name.','Sworn to an orbit, not a king.','It drinks brightness.','She pulls oceans that are not there.','They sing in vacuum.','He charts only endings.','A horizon with teeth.','It never misses north.','It develops photographs of your fear.'][i]}));
+const ELITES=['The Brass Meridian','Mother of Falling Stars','Saint of the Dark Side','The Unwinding Clock','Herald of Syzygy','The Glass Leviathan'].map((name,i)=>({id:'elite'+i,name,form:(i*2+1)%9,hp:105+i*16,dmg:11+i,kind:'elite',desc:'An elite guardian of the Archive. Its special is telegraphed.'}));
+const BOSSES=[
+ {id:'boss0',name:'The Perihelion Archivist',form:8,hp:230,dmg:15,kind:'boss',desc:'Phase at 50%: gains Strength, summons index moths, burns brighter.'},
+ {id:'boss1',name:'She Who Eats Eclipses',form:2,hp:255,dmg:16,kind:'boss',desc:'Phase at 50%: Intangible every other turn, Starfire rain.'},
+ {id:'boss2',name:'The Ninth Observatory',form:4,hp:285,dmg:17,kind:'boss',desc:'Phase at 50%: the building itself attacks; charge telegraphs a nova.'}];
+const RELICS=[
+ ['Brass Orrery','◎','+1 Energy on turn 1.','energy1'],['Cold Star Lens','◉','First attack each combat +6 damage.','firstAtk'],
+ ['Violet Hourglass','◷','Draw +1 card on turn 1.','draw1'],['Meteor Iron','✦','Gain 2 Strength at combat start.','str2'],
+ ['Prism Aegis','◇','Gain 2 Dexterity at combat start.','dex2'],['Thorned Meridian','♆','Gain 3 Reflect each combat.','thorns3'],
+ ['Archivist’s Key','⚷','Shop prices 20% lower.','discount'],['Golden Astrolabe','☉','+35% gold from combat.','gold'],
+ ['Regenerating Chart','♡','Heal 2 HP each turn.','regen'],['Iron Bookmark','▤','Start combat with 10 Block.','block10'],
+ ['Comet Tail Charm','☄','Retain 1 extra card each turn.','retain1'],['Gravity Anchor','⚓','Enemies start with 1 Weak.','weakStart'],
+ ['Nova Seed','✺','Enemies start with 3 Starfire.','starStart'],['Chrono Feather','🪶','Every 3rd turn, gain 1 Energy.','energy3'],
+ ['Mirror Page','▦','Reflect the first hit each combat.','mirror'],['Lunar Coin','☾','Gain 120 gold now; +10 after elites.','coin'],
+ ['Starving Telescope','🔭','Marked enemies take +3 from attacks.','markBonus'],['Paper Moon','○','Heal 6 HP after each combat.','healAfter'],
+ ['Void Inkwell','⬢','Exhausting a card draws 1 (once/turn).','exhaustDraw'],['Solar Rosary','✧','Potions are 50% stronger.','potion'],
+ ['Eclipse Bell','♩','Bosses and elites start Vulnerable.','eliteVul'],['Infinite Index','∞','Deck rewards offer a 4th card.','fourth'],
+ ['Perihelion Crown','♛','+1 max Energy.','maxEnergy'],['Archive Heart','♥','+18 max HP and heal 18.','heart']
+].map((r,i)=>({id:'relic'+i,name:r[0],icon:r[1],desc:r[2],tag:r[3]}));
+const POTIONS=[{name:'Starfire Flask',icon:'✦',desc:'Deal 18 to an enemy.'},{name:'Aegis Draught',icon:'◇',desc:'Gain 16 Block.'},{name:'Chrono Tonic',icon:'◷',desc:'Gain 2 Energy, draw 2.'},{name:'Moonwater',icon:'☾',desc:'Heal 14 HP.'}];
+const EVENTS=[
+ {title:'The Telescope That Looks Back',text:'Through the eyepiece, you see yourself — older, warning you with a gesture.',choices:[['Look longer','Gain a rare card. Lose 6 HP.','rareHp'],['Cover the lens','Gain 55 gold.','gold55'],['Record the warning','Upgrade a random card.','upgrade']]},
+ {title:'A Fallen Star, Still Warm',text:'It hums in a key that makes your teeth ache. Something inside is knocking.',choices:[['Crack it open','Gain a relic. Gain a Curse.','relicCurse'],['Sell the fragments','Gain 90 gold.','gold90'],['Warm your hands','Heal 16 HP.','heal16']]},
+ {title:'The Duplicate Astronomer',text:'She has your face, your deck, and one card you do not remember owning.',choices:[['Trade memories','Remove a card, gain a random uncommon.','trade'],['Challenge her','Fight an elite for a relic.','eliteFight'],['Walk away','Nothing happens.','none']]},
+ {title:'Shrine of the Ninth Orbit',text:'Nine candles. Eight are lit. The ninth is a small, patient star.',choices:[['Light it with blood','Lose 8 HP. Gain +6 max HP.','bloodMax'],['Offer gold','Pay 60 gold. Gain a relic.','buyRelic'],['Pray','Heal 10 HP.','heal10']]},
+ {title:'The Library of Unwritten Skies',text:'Every book describes a sky that never happened. One describes tomorrow.',choices:[['Read tomorrow','Draw rewards are better: gain a rare card.','rare'],['Steal a page','Gain 70 gold and a Curse.','goldCurse'],['Study quietly','Upgrade two random cards.','upgrade2']]},
+ {title:'Comet Market',text:'A market that exists only while the comet passes. Prices are… negotiable.',choices:[['Buy a mystery vial','Pay 40 gold. Gain 2 potions.','potions'],['Haggle hard','50%: gain 100 gold, else lose 10 HP.','gamble'],['Browse','Gain 25 gold.','gold25']]},
+ {title:'The Wounded Roc',text:'A nebula roc is tangled in orbit-rings, one wing dimming.',choices:[['Free it','It gifts you a relic.','relic'],['Take a feather','Gain a Chrono card.','chronoCard'],['Leave it','Gain 30 gold from fallen feathers.','gold30']]},
+ {title:'Gravity Well Baptism',text:'The well pulls at your shadow. It wants to keep a little of you.',choices:[['Dive','Remove 2 cards. Lose 5 HP.','remove2'],['Skim the edge','Gain a Gravity card.','gravityCard'],['Anchor yourself','Gain 12 max HP? No — heal 12.','heal12']]},
+ {title:'The Last Eclipse Party',text:'Ghost astronomers toast the darkness. They saved you a seat and a glass of starlight.',choices:[['Drink','Heal full, gain a Curse.','healFullCurse'],['Toast with water','Heal 18 HP.','heal18'],['Ask for secrets','Gain a power card.','powerCard']]},
+ {title:'Broken Orrery',text:'Planets roll across the floor like escaped marbles, each one warm.',choices:[['Repair it','Pay 50 gold. Gain a relic.','buyRelic'],['Pocket a planet','Gain 65 gold.','gold65'],['Wind it backwards','Upgrade a random card, lose 4 HP.','upgradeHp']]},
+ {title:'The Cartographer’s Toll',text:'“One memory,” says the toll-keeper, “or one hundred gold. The road is short either way.”',choices:[['Pay gold','Pay 100 gold. Gain a rare card.','tollGold'],['Pay a memory','Remove a random card. Gain 60 gold.','tollMemory'],['Take the long road','Lose 7 HP. Gain 40 gold.','longRoad']]},
+ {title:'Starfall Orchard',text:'Trees bear small glowing stars. Picking one feels like picking a lock.',choices:[['Pick three','Gain 3 potions.','potions3'],['Pick one carefully','Heal 14 HP.','heal14'],['Shake the tree','Gain 80 gold, lose 6 HP.','shakeTree']]}];
+
+/* ---------- state ---------- */
+let meta={archive:0,wins:0,runs:0,best:0,ach:[],unlocks:[]};
+try{const m=JSON.parse(localStorage.getItem('perihelion_meta')||'null');if(m)meta={...meta,...m};}catch(e){}
+function saveMeta(){try{localStorage.setItem('perihelion_meta',JSON.stringify(meta));}catch(e){}}
+let screen='title',selChar=0,selDiff=1,seedText='PERIHELION-'+Math.floor(1000+Math.random()*9000);
+let R=null,C=null,overlay=null,overlayScroll=0,shop=null,reward=null,eventState=null,treasure=null,restMode=null,msg='',msgT=0,endInfo=null;
+let muted=false,volume=.7,audioCtx=null,ambientTimer=null;
+function toast(s){msg=s;msgT=3;}
+function hasRelic(tag){return R&&R.relics.some(id=>RELICS.find(r=>r.id===id&&r.tag===tag));}
+function shuffle(a,rng){for(let i=a.length-1;i>0;i--){const j=Math.floor(rng()*(i+1));[a[i],a[j]]=[a[j],a[i]];}return a;}
+function pick(a,rng){return a[Math.floor(rng()*a.length)];}
+function weightedCard(rng,bonus=0){const roll=rng()+bonus;const rar=roll>.93?'rare':roll>.62?'uncommon':'common';const pool=POOL.filter(c=>c.rarity===rar);return pick(pool.length?pool:POOL,rng);}
+function genMap(rng){
+ const counts=[1,3,3,4,3,4,3,4,3,4,3,4,3,2,1],floors=[];
+ for(let f=0;f<15;f++){const nodes=[];for(let i=0;i<counts[f];i++){let type='battle';const r=rng();
+   if(f===0)type='battle';else if(f===14)type='boss';else if(f===13)type='rest';else if(f===7&&i===1)type='treasure';
+   else if(r<.14)type='elite';else if(r<.30)type='event';else if(r<.42)type='shop';else if(r<.52)type='rest';else if(r<.58)type='treasure';
+   nodes.push({id:f+'-'+i,floor:f,idx:i,type,x:112+f*72,y:counts[f]===1?330:196+i*(268/Math.max(1,counts[f]-1)),next:[],visited:false});}
+  floors.push(nodes);}
+ for(let f=0;f<14;f++){for(const n of floors[f]){const next=floors[f+1];const sorted=[...next].sort((a,b)=>Math.abs(a.y-n.y)-Math.abs(b.y-n.y));
+   n.next=[sorted[0].id];if(sorted[1]&&rng()<.55)n.next.push(sorted[1].id);}
+  // guarantee every next node reachable
+  for(const m of floors[f+1]){if(!floors[f].some(n=>n.next.includes(m.id))){const near=[...floors[f]].sort((a,b)=>Math.abs(a.y-m.y)-Math.abs(b.y-m.y))[0];near.next.push(m.id);}}}
+ return floors;
+}
+function nodeById(id){for(const fl of R.map)for(const n of fl)if(n.id===id)return n;return null;}
+function startRun(charIdx,diffIdx,seed){
+ const ch=CHARS[charIdx],rng=mulberry(seed+'|run');
+ R={char:charIdx,diff:diffIdx,seed:String(seed),rng,hp:ch.hp,maxhp:ch.hp,gold:99,floor:-1,pos:null,
+  deck:[...Array(4)].map(()=>({id:'star-chart-strike',up:false})).concat([...Array(4)].map(()=>({id:'observatory-guard',up:false})),ch.sig.map(id=>({id,up:false})).slice(0,2)),
+  relics:[],potions:[0,1],map:genMap(rng),stats:{kills:0,elites:0,bosses:0,cardsPlayed:0,damage:0,turns:0},started:Date.now()};
+ // third signature replaces a basic so all three signatures are in the deck
+ R.deck[7]={id:ch.sig[2],up:false};
+ screen='map';overlay=null;saveRun();toast('The Archive opens. Choose your first orbit.');
+}
+function saveRun(){if(!R)return;try{localStorage.setItem('perihelion_run',JSON.stringify({...R,rng:undefined}));}catch(e){}}
+function loadRun(){try{const r=JSON.parse(localStorage.getItem('perihelion_run')||'null');if(!r)return false;R=r;R.rng=mulberry(R.seed+'|resume|'+R.floor+'|'+R.deck.length);screen='map';return true;}catch(e){return false;}}
+function hasSaved(){try{return !!localStorage.getItem('perihelion_run');}catch(e){return false;}}
+function actOf(floor){return floor<5?1:floor<10?2:3;}
+function addRelic(id){if(!R.relics.includes(id)){R.relics.push(id);const r=RELICS.find(x=>x.id===id);if(r.tag==='heart'){R.maxhp+=18;R.hp+=18;}if(r.tag==='coin')R.gold+=120;if(r.tag==='maxEnergy'){}toast('Relic gained: '+r.name);}}
+function randomRelic(rng){const avail=RELICS.filter(r=>!R.relics.includes(r.id));return avail.length?pick(avail,rng):null;}
+function scoreRun(won){if(!R)return 0;return Math.round((Math.max(0,R.floor+1)*120+R.stats.kills*35+R.stats.elites*220+R.stats.bosses*600+R.hp*4+R.deck.length*12+R.relics.length*90+(won?1500:0))*DIFFS[R.diff].score);}
+function endRun(won){
+ const sc=scoreRun(won),gain=Math.round(sc/18)+ (won?120:0);
+ meta.archive+=gain;meta.runs++;if(won)meta.wins++;meta.best=Math.max(meta.best,sc);
+ const unlocks=[];if(meta.archive>=150&&!meta.unlocks.includes('Perihelion difficulty')){meta.unlocks.push('Perihelion difficulty');unlocks.push('Perihelion difficulty');}
+ if(won&&!meta.unlocks.includes('Event Horizon difficulty')){meta.unlocks.push('Event Horizon difficulty');unlocks.push('Event Horizon difficulty');}
+ if(R.stats.elites>=3&&!meta.ach.includes('Elite Hunter')){meta.ach.push('Elite Hunter');unlocks.push('Achievement: Elite Hunter');}
+ if(won&&!meta.ach.includes('Archivist Ascendant')){meta.ach.push('Archivist Ascendant');unlocks.push('Achievement: Archivist Ascendant');}
+ saveMeta();try{localStorage.removeItem('perihelion_run');}catch(e){}
+ endInfo={won,score:sc,gain,unlocks,deck:[...R.deck],relics:[...R.relics],stats:{...R.stats},floor:R.floor,char:R.char,diff:R.diff,seed:R.seed};
+ screen=won?'victory':'defeat';C=null;
+}
+/* ---------- combat ---------- */
+function makeEnemy(def,rng,scale){
+ const d=DIFFS[R.diff],hp=Math.round(def.hp*scale*d.hp*(0.92+rng()*0.16));
+ return {def,hp,maxhp:hp,block:0,st:{},intent:null,intentIdx:Math.floor(rng()*3),x:0,y:0,flash:0,dead:false,phase:false,charge:0,bob:rng()*6.28};
+}
+function intentFor(e){
+ const base=e.def.dmg+Math.floor(Math.max(0,R.floor)/4),d=DIFFS[R.diff],dm=Math.round(base*d.dmg);
+ const seq=e.def.kind==='boss'?['attack','debuff','multi','charge','special','buff','attack','summon']:
+           e.def.kind==='elite'?['attack','buff','multi','debuff','charge','special']:
+           ['attack','attack','buff','multi','debuff','attack','charge'];
+ let kind=seq[e.intentIdx%seq.length];e.intentIdx++;
+ if(e.charge>0)kind='special';
+ const it={kind,dmg:dm,hits:1,label:''};
+ if(kind==='attack')it.label='⚔ '+dm;
+ if(kind==='multi'){it.hits=3;it.dmg=Math.max(2,Math.round(dm*.55));it.label='⚔ '+it.dmg+'×3';}
+ if(kind==='buff')it.label='⬆ Strength / Block';
+ if(kind==='debuff')it.label='☠ Weak + Frail';
+ if(kind==='charge')it.label='◉ CHARGING…';
+ if(kind==='special'){it.dmg=Math.round(dm*1.9);it.label='✦ NOVA '+it.dmg;}
+ if(kind==='summon')it.label='✧ Summon';
+ return it;
+}
+function startCombat(nodeType){
+ const rng=R.rng,act=actOf(Math.max(0,R.floor));
+ const scale=nodeType==='boss'?1.05:nodeType==='elite'?1+(act-1)*.16:1+(act-1)*.34+Math.max(0,R.floor)*.01;
+ let defs=[];
+ if(nodeType==='boss'){defs=[BOSSES[Math.floor(rng()*3)]];}
+ else if(nodeType==='elite'){defs=[pick(ELITES,rng)];if(rng()<.5)defs.push(pick(ENEMIES.slice(6),rng));}
+ else{const n=R.floor===0?1:(rng()<.35?1:rng()<.75?2:3);const pool=ENEMIES.slice((act-1)*4,Math.min(18,act*7));for(let i=0;i<n;i++)defs.push(pick(pool,rng));}
+ C={enemies:defs.map(d=>makeEnemy(d,rng,scale)),hand:[],draw:shuffle(R.deck.map(c=>({...c})),rng),discard:[],exhaust:[],
+  energy:0,maxEnergy:CHARS[R.char].energy+(hasRelic('maxEnergy')?1:0),block:0,st:{},turn:0,log:[],sel:-1,lock:false,
+  particles:[],floaters:[],nodeType,firstAtk:true,exhaustDrawUsed:false,retainBonus:0};
+ if(hasRelic('block10'))C.block+=10;if(hasRelic('str2'))C.st.str=(C.st.str||0)+2;if(hasRelic('dex2'))C.st.dex=(C.st.dex||0)+2;
+ if(hasRelic('thorns3'))C.st.thorns=(C.st.thorns||0)+3;if(hasRelic('mirror'))C.st.reflect=1;
+ for(const e of C.enemies){if(hasRelic('weakStart'))e.st.weak=1;if(hasRelic('starStart'))e.st.star=3;
+  if(hasRelic('eliteVul')&&(e.def.kind!=='normal'))e.st.vul=2;e.intent=intentFor(e);}
+ screen='combat';log(nodeType==='boss'?'⚠ '+C.enemies[0].def.name+' awakens.':nodeType==='elite'?'An elite bars the orbit.':'Hostile astronomies approach.');
+ startPlayerTurn(true);
+}
+function log(s){if(C){C.log.push(s);if(C.log.length>30)C.log.shift();}}
+function drawCards(n){for(let i=0;i<n;i++){if(!C.draw.length){if(!C.discard.length)break;C.draw=shuffle(C.discard,R.rng);C.discard=[];log('Discard reshuffled into draw pile.');}C.hand.push(C.draw.pop());}sfx('draw');}
+function startPlayerTurn(first=false){
+ C.turn++;R.stats.turns++;C.block=first?C.block:0;C.energy=C.maxEnergy+(first&&hasRelic('energy1')?1:0)+(C.turn%3===0&&hasRelic('energy3')?1:0);
+ C.exhaustDrawUsed=false;
+ if(hasRelic('regen')&&!first)R.hp=Math.min(R.maxhp,R.hp+2);
+ if(C.st.regen)R.hp=Math.min(R.maxhp,R.hp+C.st.regen);
+ const keep=C.hand.filter((c,i)=>eff(c).retain||i<C.retainBonus);C.discard.push(...C.hand.filter(c=>!keep.includes(c)));C.hand=keep;C.retainBonus=hasRelic('retain1')?1:0;
+ drawCards(5+(first&&hasRelic('draw1')?1:0)-Math.min(2,keep.length));
+ for(const k of ['weak','frail','vul'])if(C.st[k]>0)C.st[k]--;
+ log('— Turn '+C.turn+' · Energy '+C.energy+' —');
+}
+function damageEnemy(e,amt,src=''){
+ if(e.dead)return;let d=amt;
+ if(e.st.vul>0)d=Math.round(d*1.5);if(e.st.mark>0&&src==='attack')d+=e.st.mark+(hasRelic('markBonus')?3:0);
+ if(e.st.phase&&C.turn%2===0){floater(e.x,e.y-90,'PHASED','#a5f3fc');return;}
+ const blocked=Math.min(e.block,d);e.block-=blocked;d-=blocked;e.hp-=d;e.flash=1;R.stats.damage+=d;
+ floater(e.x+(Math.random()*40-20),e.y-80,'-'+d+(blocked?' ('+blocked+' blocked)':''),'#ffd166');burst(e.x,e.y,'#67e8f9',14);shake=Math.max(shake,4);sfx('hit');
+ if(e.def.kind==='boss'&&!e.phase&&e.hp<=e.maxhp/2&&e.hp>0){e.phase=true;e.st.str=(e.st.str||0)+3;e.block+=20;if(e.def.id==='boss1')e.st.phase=1;log('⚠ '+e.def.name+' enters its second phase!');banner('SECOND PHASE');burst(e.x,e.y,'#f0abfc',50);}
+ if(e.hp<=0){e.hp=0;e.dead=true;R.stats.kills++;if(e.def.kind==='elite')R.stats.elites++;if(e.def.kind==='boss')R.stats.bosses++;log(e.def.name+' collapses into stardust.');burst(e.x,e.y,'#ffffff',46);sfx('kill');}
+}
+function damagePlayer(amt,attacker){
+ let d=amt;if(C.st.vul>0)d=Math.round(d*1.5);
+ if(C.st.reflect>0){C.st.reflect--;log('Your mirror reflects the hit!');if(attacker)damageEnemy(attacker,d,'reflect');floater(240,300,'REFLECTED','#f0abfc');return;}
+ const blocked=Math.min(C.block,d);C.block-=blocked;d-=blocked;R.hp-=d;flash=.55;shake=Math.max(shake,7);
+ floater(240,300,'-'+d+(blocked?' ('+blocked+' blocked)':''),'#ff7b8a');burst(240,380,'#ff7b8a',16);sfx(d>0?'hurt':'block');
+ if(attacker&&(C.st.thorns>0)&&!attacker.dead)damageEnemy(attacker,C.st.thorns,'thorns');
+ if(R.hp<=0){R.hp=0;setTimeout(()=>endRun(false),700);}
+}
+function floater(x,y,s,c){if(C)C.floaters.push({x,y,s,c,t:0});}
+function burst(x,y,c,n){if(!C)return;for(let i=0;i<n;i++){const a=Math.random()*6.28,v=40+Math.random()*190;C.particles.push({x,y,vx:Math.cos(a)*v,vy:Math.sin(a)*v-40,t:0,life:.5+Math.random()*.8,c,r:1+Math.random()*3});}}
+let bannerText='',bannerT=0;function banner(s){bannerText=s;bannerT=2.2;}
+function needsTarget(c){return c.d&&!c.aoe;}
+function playCard(idx,target){
+ if(!C||C.lock)return;const inst=C.hand[idx];if(!inst)return;const c=eff(inst);
+ if(c.curse){toast('That burden cannot be played.');sfx('bad');return;}
+ if(c.cost>C.energy){toast('Not enough Energy.');sfx('bad');shake=Math.max(shake,3);return;}
+ if(needsTarget(c)&&!target){C.sel=idx;toast('Choose a target for '+c.name);return;}
+ C.energy-=c.cost;C.hand.splice(idx,1);C.sel=-1;R.stats.cardsPlayed++;sfx('card');
+ log('You play '+c.name+(c.up?'+':'')+'.');
+ const arch=ARCH[c.arch];
+ burst(420,430,arch?arch.c:'#fff',22);
+ if(c.b){let blk=c.b+(C.st.dex||0);if(C.st.frail>0)blk=Math.floor(blk*.75);C.block+=blk;}
+ if(c.dr)drawCards(c.dr);if(c.en)C.energy+=c.en;
+ if(c.str)C.st.str=(C.st.str||0)+c.str;if(c.dex)C.st.dex=(C.st.dex||0)+c.dex;
+ if(c.thorns)C.st.thorns=(C.st.thorns||0)+c.thorns;if(c.reflect)C.st.reflect=(C.st.reflect||0)+1;
+ const targets=c.aoe?C.enemies.filter(e=>!e.dead):(target?[target]:[]);
+ for(const e of targets){
+   if(c.mark)e.st.mark=(e.st.mark||0)+c.mark;if(c.weak)e.st.weak=(e.st.weak||0)+c.weak;
+   if(c.vul)e.st.vul=(e.st.vul||0)+c.vul;if(c.slow)e.st.slow=(e.st.slow||0)+c.slow;if(c.star)e.st.star=(e.st.star||0)+c.star;
+   if(c.d){let dmg=c.d+(C.st.str||0);if(C.st.weak>0)dmg=Math.floor(dmg*.75);
+     if(C.firstAtk&&hasRelic('firstAtk'))dmg+=6;C.firstAtk=false;
+     if(R.char===0&&c.retain)dmg+=2;
+     for(let h=0;h<(c.hits||1);h++)damageEnemy(e,dmg,'attack');}
+ }
+ if(c.type==='Power'||c.exhaust){C.exhaust.push(inst);
+   if(R.char===2)C.block+=3;
+   if(hasRelic('exhaustDraw')&&!C.exhaustDrawUsed){C.exhaustDrawUsed=true;drawCards(1);}
+ }else C.discard.push(inst);
+ checkCombatEnd();
+}
+function checkCombatEnd(){
+ if(!C||screen!=='combat')return;
+ if(C.enemies.every(e=>e.dead)){
+   const nodeType=C.nodeType;let gold=Math.round((18+R.rng()*22+(nodeType==='elite'?45:0)+(nodeType==='boss'?120:0))*DIFFS[R.diff].reward*(hasRelic('gold')?1.35:1));
+   if(nodeType==='elite'&&hasRelic('coin'))gold+=10;R.gold+=gold;
+   if(hasRelic('healAfter'))R.hp=Math.min(R.maxhp,R.hp+6);
+   sfx('victory');banner(nodeType==='boss'?'THE ARCHIVE YIELDS':'VICTORY');
+   const choices=[];const nCards=hasRelic('fourth')?4:3;
+   for(let i=0;i<nCards;i++)choices.push(weightedCard(R.rng,nodeType==='elite'?.08:nodeType==='boss'?.2:0).id);
+   let relic=null;if(nodeType!=='battle'||R.rng()<.12){const r=randomRelic(R.rng);if(r)relic=r.id;}
+   reward={gold,choices,relic,nodeType,potion:R.rng()<.35?Math.floor(R.rng()*4):null};
+   setTimeout(()=>{if(R.hp>0){screen='reward';C=null;saveRun();}},900);
+   C.lock=true;
+ }
+}
+function endTurn(){
+ if(!C||C.lock)return;C.lock=true;C.sel=-1;sfx('end');
+ const alive=C.enemies.filter(e=>!e.dead);let i=0;
+ function step(){
+   if(!C||screen!=='combat')return;
+   if(R.hp<=0)return;
+   if(i>=alive.length){ // tick statuses, new intents
+     for(const e of C.enemies){if(e.dead)continue;for(const k of ['weak','vul','slow'])if(e.st[k]>0)e.st[k]--;}
+     C.lock=false;startPlayerTurn();checkCombatEnd();return;}
+   const e=alive[i++];if(e.dead){step();return;}
+   // starfire ticks before acting
+   if(e.st.star>0){const sd=e.st.star;e.st.star=Math.max(0,e.st.star-1);log(e.def.name+' burns with Starfire for '+sd+'.');damageEnemy(e,sd,'star');if(e.dead){checkCombatEnd();setTimeout(step,420);return;}}
+   const it=e.intent;e.flash=-1;log(e.def.name+': '+it.label);
+   if(it.kind==='attack'||it.kind==='multi'||it.kind==='special'){
+     let dmg=it.dmg+(e.st.str||0);if(e.st.weak>0)dmg=Math.floor(dmg*.75);if(e.st.slow>0)dmg=Math.max(1,dmg-e.st.slow*2);
+     for(let h=0;h<it.hits;h++)setTimeout(()=>{if(C&&R.hp>0)damagePlayer(dmg,e);},h*260);
+     if(it.kind==='special'){e.charge=0;burst(240,380,'#ffb35c',40);}
+   }else if(it.kind==='buff'){e.st.str=(e.st.str||0)+2;e.block+=12;burst(e.x,e.y,'#a78bfa',24);sfx('buff');}
+   else if(it.kind==='debuff'){C.st.weak=(C.st.weak||0)+1;C.st.frail=(C.st.frail||0)+1;floater(240,300,'WEAK + FRAIL','#c4b5fd');sfx('debuff');}
+   else if(it.kind==='charge'){e.charge=1;floater(e.x,e.y-100,'CHARGING','#ffb35c');sfx('charge');}
+   else if(it.kind==='summon'){if(C.enemies.filter(x=>!x.dead).length<3){const m=makeEnemy(pick(ENEMIES.slice(0,8),R.rng),R.rng,1);m.intent=intentFor(m);C.enemies.push(m);log(e.def.name+' summons '+m.def.name+'!');}else{e.block+=15;}}
+   e.intent=intentFor(e);
+   setTimeout(step,720);
+ }
+ setTimeout(step,350);
+}
+function usePotion(i){
+ if(!C||C.lock||R.potions[i]===undefined)return;const p=R.potions[i],mult=hasRelic('potion')?1.5:1;
+ const target=C.enemies.find(e=>!e.dead);
+ if(p===0&&target)damageEnemy(target,Math.round(18*mult),'potion');
+ if(p===1)C.block+=Math.round(16*mult);if(p===2){C.energy+=2;drawCards(2);}if(p===3)R.hp=Math.min(R.maxhp,R.hp+Math.round(14*mult));
+ log('Used '+POTIONS[p].name+'.');R.potions.splice(i,1);sfx('potion');checkCombatEnd();
+}
+
+/* ---------- art ---------- */
+function background(act=1){
+ const hues=[['#05071c','#0a1e3f','#123a5a'],['#0b0620','#1d1145','#3b1d5e'],['#12061c','#2a0f33','#5e1d3b']][act-1];
+ const g=ctx.createLinearGradient(0,0,0,H);g.addColorStop(0,hues[0]);g.addColorStop(.55,hues[1]);g.addColorStop(1,hues[2]);
+ ctx.fillStyle=g;ctx.fillRect(0,0,W,H);
+ for(const n of NEB){const rg=ctx.createRadialGradient(n.x,n.y,0,n.x,n.y,n.r);
+   const col=n.h<.33?'56,225,255':n.h<.66?'167,139,250':'45,212,191';
+   rg.addColorStop(0,`rgba(${col},.16)`);rg.addColorStop(1,`rgba(${col},0)`);ctx.fillStyle=rg;ctx.beginPath();ctx.arc(n.x,n.y,n.r,0,6.29);ctx.fill();}
+ for(const s of STARS){const a=.35+.65*Math.abs(Math.sin(time*.7+s.p));ctx.fillStyle=s.c>.85?`rgba(255,230,170,${a})`:`rgba(220,245,255,${a})`;
+   ctx.beginPath();ctx.arc(s.x,s.y,s.r,0,6.29);ctx.fill();if(s.r>1.7){ctx.strokeStyle=`rgba(255,255,255,${a*.5})`;ctx.beginPath();ctx.moveTo(s.x-6,s.y);ctx.lineTo(s.x+6,s.y);ctx.moveTo(s.x,s.y-6);ctx.lineTo(s.x,s.y+6);ctx.stroke();}}
+ // constellation
+ ctx.strokeStyle='rgba(165,243,252,.28)';ctx.lineWidth=1;const pts=[[120,110],[210,70],[300,130],[390,80],[470,150],[560,95]];
+ ctx.beginPath();pts.forEach((p,i)=>i?ctx.lineTo(p[0],p[1]):ctx.moveTo(p[0],p[1]));ctx.stroke();
+ pts.forEach(p=>{orb(p[0],p[1],3.5,'#a5f3fc');});
+ // planet + rings + moon
+ ctx.save();ctx.translate(1085,128);ctx.rotate(-.32);
+ ctx.strokeStyle='rgba(232,200,119,.55)';ctx.lineWidth=7;ctx.beginPath();ctx.ellipse(0,0,118,30,0,0,6.29);ctx.stroke();
+ ctx.strokeStyle='rgba(103,232,249,.35)';ctx.lineWidth=3;ctx.beginPath();ctx.ellipse(0,0,140,38,0,0,6.29);ctx.stroke();ctx.restore();
+ const pg=ctx.createRadialGradient(1055,95,8,1085,128,74);pg.addColorStop(0,'#c9f7ff');pg.addColorStop(.45,'#2a7fa8');pg.addColorStop(1,'#0a2447');
+ ctx.beginPath();ctx.arc(1085,128,66,0,6.29);ctx.fillStyle=pg;ctx.fill();
+ ctx.save();ctx.beginPath();ctx.arc(1085,128,66,0,6.29);ctx.clip();
+ ctx.fillStyle='rgba(255,255,255,.16)';for(let i=0;i<5;i++){ctx.beginPath();ctx.ellipse(1085,92+i*18,70,7,0,0,6.29);ctx.fill();}
+ ctx.fillStyle='rgba(167,139,250,.35)';ctx.beginPath();ctx.ellipse(1110,150,34,13,-.3,0,6.29);ctx.fill();ctx.restore();
+ orb(925,82,22,'#dbeafe');ctx.fillStyle='rgba(100,116,139,.5)';[[918,76,5],[934,90,4],[928,70,3]].forEach(c=>{ctx.beginPath();ctx.arc(c[0],c[1],c[2],0,6.29);ctx.fill();});
+ // orbit rings around observatory
+ ctx.save();ctx.translate(640,430);for(let i=0;i<3;i++){ctx.save();ctx.rotate(time*.05*(i+1)*(i%2?-1:1));ctx.scale(1,.34);
+   ctx.strokeStyle=`rgba(${i===1?'232,200,119':'103,232,249'},${.20-i*.04})`;ctx.lineWidth=2;ctx.beginPath();ctx.arc(0,0,330+i*85,0,6.29);ctx.stroke();
+   orb(Math.cos(time*.3+i*2)* (330+i*85),Math.sin(time*.3+i*2)*(330+i*85),5,i===1?'#e8c877':'#67e8f9');ctx.restore();}ctx.restore();
+ // meteors
+ for(let i=0;i<3;i++){const mx=((time*160+i*430)%1500)-100,my=60+((time*90+i*170)%260);
+   const mg=ctx.createLinearGradient(mx,my,mx-90,my+42);mg.addColorStop(0,'rgba(255,255,255,.9)');mg.addColorStop(1,'rgba(103,232,249,0)');
+   ctx.strokeStyle=mg;ctx.lineWidth=2.5;ctx.beginPath();ctx.moveTo(mx,my);ctx.lineTo(mx-90,my+42);ctx.stroke();}
+ // observatory silhouette
+ ctx.fillStyle='rgba(4,8,24,.92)';
+ ctx.beginPath();ctx.moveTo(0,720);ctx.lineTo(0,648);ctx.quadraticCurveTo(220,600,430,642);ctx.quadraticCurveTo(700,596,960,640);ctx.quadraticCurveTo(1140,612,1280,646);ctx.lineTo(1280,720);ctx.closePath();ctx.fill();
+ ctx.fillRect(88,520,150,140);ctx.beginPath();ctx.arc(163,522,82,Math.PI,0);ctx.fill();
+ ctx.save();ctx.translate(205,470);ctx.rotate(-.62);ctx.fillRect(0,-17,210,34);ctx.fillRect(196,-24,34,48);ctx.restore();
+ ctx.fillStyle='rgba(255,214,140,.9)';[[120,575],[160,600],[205,572],[1120,640],[1180,655]].forEach(p=>ctx.fillRect(p[0],p[1],9,13));
+ ctx.strokeStyle='rgba(103,232,249,.25)';ctx.beginPath();ctx.arc(163,522,82,Math.PI,0);ctx.stroke();
+ if(flash>0){ctx.fillStyle=`rgba(255,60,80,${flash*.28})`;ctx.fillRect(0,0,W,H);}
+}
+function drawAstronomer(x,y,ch,scale=1){
+ ctx.save();ctx.translate(x,y+Math.sin(time*2)*4);ctx.scale(scale,scale);
+ ctx.fillStyle='rgba(0,0,0,.45)';ctx.beginPath();ctx.ellipse(0,118,74,15,0,0,6.29);ctx.fill();
+ const g=ctx.createLinearGradient(0,-90,0,120);g.addColorStop(0,ch.color);g.addColorStop(.45,'#1e2a5e');g.addColorStop(1,'#070d2b');
+ ctx.beginPath();ctx.moveTo(0,-72);ctx.quadraticCurveTo(52,-40,58,112);ctx.quadraticCurveTo(0,128,-58,112);ctx.quadraticCurveTo(-52,-40,0,-72);ctx.fillStyle=g;ctx.fill();
+ ctx.strokeStyle='#e8c877';ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(0,-58);ctx.lineTo(0,108);ctx.stroke();
+ for(let i=0;i<6;i++){diamond((i%2?22:-22),-18+i*20,3.5,'#ffe9a8');}
+ orb(0,-88,27,'#f2c9a0','#e8c877');
+ ctx.fillStyle='#141b45';ctx.beginPath();ctx.moveTo(-44,-102);ctx.quadraticCurveTo(0,-178,30,-104);ctx.quadraticCurveTo(0,-92,-44,-102);ctx.fill();
+ ctx.strokeStyle='#e8c877';ctx.beginPath();ctx.ellipse(0,-102,46,10,0,0,6.29);ctx.stroke();
+ diamond(8,-142,6,'#67e8f9');
+ // staff with orrery
+ ctx.strokeStyle='#c9a45c';ctx.lineWidth=5;ctx.beginPath();ctx.moveTo(58,108);ctx.lineTo(82,-78);ctx.stroke();
+ ctx.save();ctx.translate(84,-92);ctx.rotate(time*.8);ctx.strokeStyle=ch.color;ctx.lineWidth=2;
+ ctx.beginPath();ctx.ellipse(0,0,34,13,0,0,6.29);ctx.stroke();ctx.beginPath();ctx.ellipse(0,0,13,34,0,0,6.29);ctx.stroke();ctx.restore();
+ orb(84,-92,10,'#ffe9a8');
+ ctx.restore();
+}
+function drawEnemy(e,x,y,s=1){
+ e.x=x;e.y=y;const bob=Math.sin(time*2.2+e.bob)*6;
+ ctx.save();ctx.translate(x,y+bob);ctx.scale(s,s);
+ if(e.flash>0){ctx.shadowColor='#fff';ctx.shadowBlur=34*e.flash;}
+ ctx.fillStyle='rgba(0,0,0,.5)';ctx.beginPath();ctx.ellipse(0,96,72,14,0,0,6.29);ctx.fill();
+ const cols=['#c9a45c','#ffb35c','#3b2d5e','#2dd4bf','#a78bfa','#67e8f9','#f0abfc','#e8c877','#111827'];
+ const col=e.def.kind==='boss'?'#f0abfc':cols[e.def.form];
+ const dark='#0b1233';
+ if(e.def.form===0){ // astrolabe warden
+   for(let i=0;i<3;i++){ctx.save();ctx.rotate(time*.4*(i%2?-1:1)+i);ctx.strokeStyle=col;ctx.lineWidth=6-i;ctx.beginPath();ctx.ellipse(0,0,72-i*15,72-i*15,0,0,6.29);ctx.stroke();ctx.restore();}
+   orb(0,0,30,'#7c3aed');ctx.fillStyle=dark;ctx.fillRect(-34,52,68,44);diamond(0,0,9,'#fff');
+ }else if(e.def.form===1){ // comet
+   const tg=ctx.createLinearGradient(50,0,-150,-70);tg.addColorStop(0,'rgba(255,179,92,.95)');tg.addColorStop(1,'rgba(103,232,249,0)');
+   ctx.fillStyle=tg;ctx.beginPath();ctx.moveTo(30,-28);ctx.lineTo(-165,-95);ctx.lineTo(-95,10);ctx.lineTo(-160,55);ctx.lineTo(30,30);ctx.closePath();ctx.fill();
+   orb(28,0,46,'#ffb35c');ctx.fillStyle='#7c2d12';[[-2,-14,9],[42,16,7],[18,26,5]].forEach(c=>{ctx.beginPath();ctx.arc(c[0],c[1],c[2],0,6.29);ctx.fill();});
+ }else if(e.def.form===2){ // eclipse golem
+   ctx.fillStyle=dark;rr(-58,-38,116,132,26);ctx.fill();ctx.strokeStyle=col;ctx.lineWidth=3;ctx.stroke();
+   orb(0,-72,44,'#f8fafc');ctx.beginPath();ctx.arc(16,-80,40,0,6.29);ctx.fillStyle='#05071c';ctx.fill();
+   ctx.fillStyle='#171233';ctx.fillRect(-86,-22,28,86);ctx.fillRect(58,-22,28,86);ctx.strokeStyle=col;ctx.lineWidth=2;ctx.strokeRect(-86,-22,28,86);ctx.strokeRect(58,-22,28,86);
+   diamond(0,22,13,'#ffb35c');
+ }else if(e.def.form===3){ // nebula roc
+   for(const dir of[-1,1]){ctx.save();ctx.scale(dir,1);const wg=ctx.createLinearGradient(0,0,150,0);wg.addColorStop(0,'rgba(45,212,191,.9)');wg.addColorStop(1,'rgba(167,139,250,.15)');
+     ctx.fillStyle=wg;ctx.beginPath();ctx.moveTo(8,-8);ctx.quadraticCurveTo(95,-88,158,-58);ctx.quadraticCurveTo(104,-26,132,8);ctx.quadraticCurveTo(72,8,20,38);ctx.closePath();ctx.fill();ctx.restore();}
+   ctx.beginPath();ctx.ellipse(0,12,34,58,0,0,6.29);ctx.fillStyle='#123a5a';ctx.fill();orb(0,-58,25,'#a5f3fc');
+   ctx.fillStyle='#e8c877';ctx.beginPath();ctx.moveTo(-8,-48);ctx.lineTo(28,-38);ctx.lineTo(-6,-30);ctx.closePath();ctx.fill();
+ }else if(e.def.form===4){ // zodiac engine
+   for(let i=0;i<12;i++){const a=i/12*6.28+time*.25;ctx.save();ctx.translate(Math.cos(a)*66,Math.sin(a)*66);ctx.rotate(a);ctx.fillStyle=col;ctx.fillRect(-7,-14,14,28);ctx.restore();}
+   ctx.beginPath();ctx.arc(0,0,58,0,6.29);ctx.fillStyle=dark;ctx.fill();ctx.strokeStyle=col;ctx.lineWidth=4;ctx.stroke();
+   orb(0,0,27,'#a78bfa');for(let i=0;i<4;i++)diamond(Math.cos(i*1.57+time)*42,Math.sin(i*1.57+time)*42,6,'#ffe9a8');
+ }else if(e.def.form===5){ // void moth / leech
+   for(const dir of[-1,1]){ctx.save();ctx.scale(dir,1);ctx.fillStyle='rgba(103,232,249,.5)';ctx.beginPath();ctx.ellipse(66,-26,66,30,-.55,0,6.29);ctx.fill();
+     ctx.fillStyle='rgba(167,139,250,.45)';ctx.beginPath();ctx.ellipse(56,30,52,24,.5,0,6.29);ctx.fill();ctx.restore();}
+   ctx.beginPath();ctx.ellipse(0,0,24,66,0,0,6.29);ctx.fillStyle='#1e1b4b';ctx.fill();orb(-10,-52,8,'#fff');orb(10,-52,8,'#fff');
+ }else if(e.def.form===6){ // serpent / hound
+   ctx.strokeStyle='#134e4a';ctx.lineWidth=34;ctx.lineCap='round';ctx.beginPath();ctx.moveTo(-90,72);ctx.bezierCurveTo(-40,-30,40,78,58,-28);ctx.stroke();
+   ctx.strokeStyle=col;ctx.lineWidth=4;ctx.beginPath();ctx.moveTo(-90,58);ctx.bezierCurveTo(-40,-44,40,64,58,-42);ctx.stroke();
+   orb(66,-44,30,'#2dd4bf');ctx.fillStyle='#042f2e';ctx.beginPath();ctx.moveTo(88,-36);ctx.lineTo(122,-24);ctx.lineTo(86,-16);ctx.closePath();ctx.fill();
+   for(let i=0;i<5;i++)diamond(-60+i*30,34-Math.sin(i)*34,5,'#ffe9a8');
+ }else if(e.def.form===7){ // knight / duelist
+   ctx.fillStyle=dark;rr(-42,-52,84,140,18);ctx.fill();ctx.strokeStyle=col;ctx.lineWidth=3;ctx.stroke();
+   orb(0,-76,29,'#dbeafe');ctx.fillStyle=col;ctx.fillRect(-30,-88,60,9);
+   ctx.strokeStyle='#e8c877';ctx.lineWidth=6;ctx.beginPath();ctx.moveTo(48,44);ctx.lineTo(104,-72);ctx.stroke();
+   diamond(0,4,15,col);ctx.fillStyle=col;ctx.fillRect(-78,-30,26,82);
+ }else{ // black hole
+   const ag=ctx.createRadialGradient(0,0,10,0,0,92);ag.addColorStop(0,'#000');ag.addColorStop(.42,'#1e1b4b');ag.addColorStop(.62,'rgba(240,171,252,.85)');ag.addColorStop(1,'rgba(103,232,249,0)');
+   ctx.beginPath();ctx.arc(0,0,92,0,6.29);ctx.fillStyle=ag;ctx.fill();
+   ctx.save();ctx.rotate(-.35+Math.sin(time)*.05);ctx.strokeStyle='rgba(255,233,168,.9)';ctx.lineWidth=9;ctx.beginPath();ctx.ellipse(0,0,104,27,0,0,6.29);ctx.stroke();ctx.restore();
+   ctx.beginPath();ctx.arc(0,0,34,0,6.29);ctx.fillStyle='#000';ctx.fill();ctx.strokeStyle='#fff';ctx.lineWidth=2;ctx.stroke();
+ }
+ if(e.flash>0){ctx.globalAlpha=e.flash*.55;ctx.fillStyle='#fff';ctx.beginPath();ctx.arc(0,0,78,0,6.29);ctx.fill();ctx.globalAlpha=1;}
+ if(e.charge>0){ctx.strokeStyle='rgba(255,179,92,'+(.5+.5*Math.sin(time*9))+')';ctx.lineWidth=4;ctx.beginPath();ctx.arc(0,0,92+Math.sin(time*9)*7,0,6.29);ctx.stroke();}
+ ctx.restore();
+}
+function statusLine(st){const map={vul:'Vuln',weak:'Weak',frail:'Frail',mark:'Marked',slow:'Slow',star:'Starfire',str:'Str',dex:'Dex',thorns:'Reflect',regen:'Regen',reflect:'Mirror',phase:'Phase'};
+ return Object.keys(map).filter(k=>st[k]>0).map(k=>map[k]+' '+st[k]).join(' · ');}
+function hpBar(x,y,w,hp,max,block=0){
+ rr(x,y,w,16,8);ctx.fillStyle='rgba(0,0,0,.65)';ctx.fill();rr(x+2,y+2,(w-4)*clamp(hp/max,0,1),12,6);
+ const g=ctx.createLinearGradient(x,y,x+w,y);g.addColorStop(0,'#fb7185');g.addColorStop(1,'#f43f5e');ctx.fillStyle=g;ctx.fill();
+ ctx.strokeStyle='rgba(255,255,255,.5)';ctx.stroke();
+ txt(hp+' / '+max+(block?'   🛡 '+block:''),x+w/2,y+13,12,'#fff','center',true);
+}
+function drawCard(inst,x,y,w,h,o={}){
+ const c=eff(inst),arch=ARCH[c.arch],rarCol=c.rarity==='rare'?'#e8c877':c.rarity==='uncommon'?'#67e8f9':'#94a3b8';
+ const hov=o.hover;ctx.save();if(hov){ctx.shadowColor=arch.c;ctx.shadowBlur=22;}
+ rr(x,y,w,h,13);const g=ctx.createLinearGradient(x,y,x,y+h);g.addColorStop(0,'#1b2450');g.addColorStop(.5,'#0d1538');g.addColorStop(1,'#070d2b');
+ ctx.fillStyle=g;ctx.fill();ctx.strokeStyle=o.sel?'#fff':rarCol;ctx.lineWidth=o.sel?3.4:2;ctx.stroke();ctx.restore();
+ rr(x+6,y+6,w-12,30,8);ctx.fillStyle='rgba(255,255,255,.07)';ctx.fill();
+ wrap(c.name+(c.up?'+':''),x+39,y+19,w-46,Math.min(15,Math.max(10,w/13)),'#fff',14,'left',true);
+ orb(x+19,y+21,15,c.cost>C_energyForCard()&&o.inHand?'#7f1d2d':'#0e7490','#a5f3fc');txt(c.cost,x+19,y+27,16,'#fff','center',true);
+ // art window
+ rr(x+10,y+42,w-20,h*.34,9);const ag=ctx.createRadialGradient(x+w/2,y+42+h*.17,4,x+w/2,y+42+h*.17,w*.55);
+ ag.addColorStop(0,arch.c);ag.addColorStop(.55,'#1e2a5e');ag.addColorStop(1,'#05071c');ctx.fillStyle=ag;ctx.fill();
+ ctx.save();rr(x+10,y+42,w-20,h*.34,9);ctx.clip();
+ for(let i=0;i<14;i++){const sx=x+14+((i*47+hashSeed(c.id)%60)%(w-28)),sy=y+48+((i*29)%Math.max(20,h*.3));ctx.fillStyle='rgba(255,255,255,.85)';ctx.fillRect(sx,sy,2,2);}
+ ctx.strokeStyle=arch.c;ctx.lineWidth=2;ctx.beginPath();ctx.ellipse(x+w/2,y+42+h*.17,w*.34,h*.11,-.35,0,6.29);ctx.stroke();
+ orb(x+w/2,y+42+h*.17,Math.min(24,w*.15),arch.c);txt(arch.icon,x+w/2,y+48+h*.17,22,'#071026','center',true);
+ if(c.type==='Attack'){ctx.strokeStyle='#ffe9a8';ctx.lineWidth=3;ctx.beginPath();ctx.moveTo(x+22,y+42+h*.3);ctx.lineTo(x+w-24,y+52);ctx.stroke();}
+ if(c.type==='Power'){diamond(x+w/2,y+42+h*.17,13,'#ffe9a8');}
+ ctx.restore();
+ txt(c.arch+' · '+c.type,x+w/2,y+58+h*.34,10.5,arch.c,'center',true);
+ wrap(cardText(c),x+11,y+76+h*.34,w-22,Math.max(10.5,w/12.5),'#dbeafe',14,'center');
+ if(o.price!==undefined)txt('🪙 '+o.price,x+w/2,y+h-8,14,'#ffe9a8','center',true);
+}
+function C_energyForCard(){return C?C.energy:99;}
+function topBar(){
+ panel(14,10,1252,52,'rgba(5,8,26,.82)');
+ const ch=CHARS[R.char];
+ txt('☉ PERIHELION ARCHIVE',30,43,17,'#ffe9a8','left',true);
+ txt(ch.name+'  ·  Act '+actOf(Math.max(0,R.floor))+'  ·  Floor '+(R.floor+1)+'/15',300,43,14,'#cfe9ff');
+ txt('♥ '+R.hp+'/'+R.maxhp,650,43,15,'#fda4af','left',true);
+ txt('🪙 '+R.gold,760,43,15,'#ffe9a8','left',true);
+ txt('🂠 Deck '+R.deck.length,845,43,14,'#cfe9ff');
+ txt('Seed '+R.seed+' · '+DIFFS[R.diff].name,950,43,12,'#94a3b8');
+ btn(1148,18,52,36,'🂠',()=>{overlay='deck';overlayScroll=0;},{size:16});
+ btn(1206,18,52,36,'?',()=>{overlay='help';},{size:16});
+ // relics row
+ R.relics.slice(0,14).forEach((id,i)=>{const r=RELICS.find(x=>x.id===id);const x=28+i*34;
+   orb(x,84,14,'#1e2a5e','#e8c877');txt(r.icon,x,90,14,'#ffe9a8','center',true);
+   buttons.push({x:x-15,y:69,w:30,h:30,cb:()=>{overlay='relics';}});});
+ if(R.relics.length)txt('relics (click)',28+R.relics.slice(0,14).length*34+6,90,11,'#94a3b8');
+}
+
+/* ---------- screens ---------- */
+function drawTitle(){
+ background(1);
+ txt('P E R I H E L I O N',640,86,54,'#f8fbff','center',true);
+ txt('A R C H I V E',640,132,34,'#e8c877','center',true);
+ txt('A roguelike deckbuilder among falling stars and ancient orbits',640,160,16,'#a5f3fc','center',false);
+ txt('Choose your astronomer',640,192,15,'#cfe9ff','center',true);
+ CHARS.forEach((ch,i)=>{const x=92+i*386,y=206,w=356,h=248,sel=selChar===i;
+   panel(x,y,w,h,sel?'rgba(20,36,84,.94)':'rgba(8,12,34,.86)',sel?ch.color:'rgba(103,232,249,.3)');
+   drawAstronomer(x+64,y+122,ch,.64);
+   txt(ch.name,x+150,y+42,20,'#fff','left',true);wrap(ch.title,x+150,y+64,w-166,13,ch.color,16);
+   txt('♥ '+ch.hp+' HP · ⚡ '+ch.energy+' Energy',x+150,y+112,13,'#fda4af','left',true);
+   wrap(ch.style,x+150,y+134,w-166,12.5,'#cfe9ff',15);
+   wrap(ch.passive,x+150,y+172,w-166,12.5,'#e2e8f0',16);
+   txt('Signature: '+ch.sig.map(id=>DEFS[id].name).join(' · '),x+20,y+232,10.5,'#94a3b8');
+   buttons.push({x,y,w,h,cb:()=>{selChar=i;sfx('ui');}});});
+ txt('Difficulty',150,492,14,'#cfe9ff','left',true);
+ DIFFS.forEach((d,i)=>{const locked=i===3&&!meta.unlocks.includes('Event Horizon difficulty')&&meta.wins===0;
+   btn(240+i*196,468,182,42,(locked?'🔒 ':'')+d.name,()=>{if(!locked){selDiff=i;sfx('ui');}else toast('Win a run to unlock Event Horizon.');},
+   {gold:selDiff===i,dis:locked,size:14});});
+ txt('Seed',150,552,14,'#cfe9ff','left',true);
+ btn(240,526,300,42,seedText,()=>{const s=prompt('Run seed (same seed = same map, enemies, rewards):',seedText);if(s)seedText=s.trim().slice(0,28)||seedText;},{size:15});
+ btn(556,526,170,42,'🎲 Random seed',()=>{seedText='STAR-'+Math.floor(1000+Math.random()*9000);sfx('ui');},{size:14});
+ btn(742,526,150,42,muted?'🔇 Muted':'🔊 Sound',()=>{muted=!muted;if(!muted)sfx('ui');},{size:14});
+ btn(908,526,150,42,'Volume '+Math.round(volume*100)+'%',()=>{volume=volume>=1?.25:volume+.25;sfx('ui');},{size:14});
+ btn(400,588,480,62,'▶  BEGIN THE ASCENT',()=>{initAudio();startRun(selChar,selDiff,seedText);},{gold:true,size:21});
+ if(hasSaved())btn(400,658,230,40,'↩ Continue run',()=>{initAudio();if(!loadRun())toast('Saved run could not be loaded.');},{size:15});
+ btn(650,658,230,40,'🏛 Archive / Meta',()=>{overlay='meta';},{size:15});
+ panel(38,584,320,112,'rgba(5,8,26,.78)');
+ txt('ARCHIVE',56,610,13,'#e8c877','left',true);
+ txt('✦ Archive shards: '+meta.archive,56,634,13,'#cfe9ff');
+ txt('Runs '+meta.runs+' · Wins '+meta.wins+' · Best score '+meta.best,56,656,13,'#cfe9ff');
+ txt('Unlocks: '+(meta.unlocks.length?meta.unlocks.join(', '):'none yet'),56,678,11.5,'#94a3b8');
+ panel(922,584,320,112,'rgba(5,8,26,.78)');
+ txt('HOW TO PLAY',940,610,13,'#e8c877','left',true);
+ wrap('Click a card, then a target. Keys 1–9 play cards, E / Space ends turn, Esc closes panels, M mutes. Climb 15 floors across 3 acts and defeat the boss.',940,632,286,12.5,'#cfe9ff',16);
+}
+const NODE_STYLE={battle:['⚔','#67e8f9','Battle'],elite:['♛','#f0abfc','Elite'],event:['?','#5cf2c8','Event'],rest:['☾','#a5b4fc','Rest'],shop:['🪙','#e8c877','Shop'],treasure:['✦','#ffb35c','Treasure'],boss:['☉','#fb7185','BOSS']};
+function availableNodes(){if(!R)return[];if(R.floor<0)return R.map[0];const cur=nodeById(R.pos);return cur?cur.next.map(nodeById).filter(Boolean):[];}
+function drawMap(){
+ background(actOf(Math.max(0,R.floor+1)));topBar();
+ txt('THE ASCENT — choose your orbit',640,104,24,'#f8fbff','center',true);
+ txt('Act I · Falling Stars        Act II · The Violet Deep        Act III · Perihelion',640,128,13,'#94a3b8','center');
+ const avail=availableNodes().map(n=>n.id);
+ // paths
+ for(const fl of R.map)for(const n of fl)for(const nid of n.next){const m=nodeById(nid);if(!m)continue;
+   const active=avail.includes(nid)&&R.pos===n.id, done=n.visited&&m.visited;
+   ctx.strokeStyle=active?'rgba(255,233,168,.95)':done?'rgba(103,232,249,.75)':'rgba(148,163,184,.28)';
+   ctx.lineWidth=active?3.4:done?2.4:1.4;ctx.setLineDash(active?[]:[5,6]);
+   ctx.beginPath();ctx.moveTo(n.x,n.y+22);ctx.quadraticCurveTo((n.x+m.x)/2,(n.y+m.y)/2+22,m.x,m.y+22);ctx.stroke();ctx.setLineDash([]);}
+ for(const fl of R.map)for(const n of fl){
+   const st=NODE_STYLE[n.type],isAvail=avail.includes(n.id),isPos=R.pos===n.id;
+   const y=n.y+22,r=n.type==='boss'?34:25;
+   if(isAvail){ctx.strokeStyle='rgba(255,233,168,'+(.6+.4*Math.sin(time*5))+')';ctx.lineWidth=3;ctx.beginPath();ctx.arc(n.x,y,r+8+Math.sin(time*5)*2,0,6.29);ctx.stroke();}
+   orb(n.x,y,r,n.visited?'#0f766e':'#1e2a5e',isPos?'#fff':st[1]);
+   txt(n.visited&&!isPos?'✓':st[0],n.x,y+8,n.type==='boss'?26:19,n.visited?'#ccfbf1':st[1],'center',true);
+   if(isPos)txt('▼ YOU',n.x,y-r-12,12,'#fff','center',true);
+   if(isAvail)txt(st[2],n.x,y+r+17,11.5,'#ffe9a8','center',true);
+   if(isAvail)buttons.push({x:n.x-r-6,y:y-r-6,w:(r+6)*2,h:(r+6)*2,cb:()=>enterNode(n)});
+ }
+ // legend
+ panel(28,560,560,132,'rgba(5,8,26,.82)');
+ txt('LEGEND',46,586,13,'#e8c877','left',true);
+ Object.keys(NODE_STYLE).forEach((k,i)=>{const x=52+(i%4)*138,y=616+Math.floor(i/4)*38;
+   txt(NODE_STYLE[k][0]+'  '+NODE_STYLE[k][2],x,y,13,NODE_STYLE[k][1]);});
+ txt('Gold ring = reachable now · bright path = your route',46,682,11.5,'#94a3b8');
+ panel(920,560,332,132,'rgba(5,8,26,.82)');
+ txt('RUN',938,586,13,'#e8c877','left',true);
+ txt('Score so far: '+scoreRun(false),938,612,14,'#cfe9ff');
+ txt('Kills '+R.stats.kills+' · Elites '+R.stats.elites+' · Relics '+R.relics.length,938,636,13,'#cfe9ff');
+ txt('Potions: '+(R.potions.length?R.potions.map(p=>POTIONS[p].icon).join(' '):'none'),938,660,13,'#cfe9ff');
+ btn(938,668-6,140,0,'',()=>{}); // spacer no-op removed visually
+ buttons.pop();
+}
+function enterNode(n){
+ R.floor=n.floor;R.pos=n.id;n.visited=true;initAudio();sfx('node');
+ if(n.type==='battle'||n.type==='elite'||n.type==='boss'){if(n.type==='boss')banner('☉ THE FINAL OBSERVATORY');startCombat(n.type);}
+ else if(n.type==='shop'){genShop();screen='shop';}
+ else if(n.type==='rest'){restMode=null;screen='rest';}
+ else if(n.type==='event'){eventState={ev:pick(EVENTS,R.rng),done:null};screen='event';}
+ else if(n.type==='treasure'){const r=randomRelic(R.rng);treasure={relic:r?r.id:null,gold:70+Math.floor(R.rng()*60),card:weightedCard(R.rng,.25).id};screen='treasure';}
+ saveRun();
+}
+function drawCombat(){
+ background(actOf(Math.max(0,R.floor)));topBar();
+ const ch=CHARS[R.char];
+ // enemies
+ const alive=C.enemies.filter(e=>!e.dead),all=C.enemies;
+ all.forEach((e,i)=>{if(e.dead)return;
+   const n=all.length,x=n===1?850:n===2?680+i*320:548+i*262,y=e.def.kind==='boss'?292:282;
+   const s=e.def.kind==='boss'?1.35:1.02;
+   // intent bubble
+   panel(x-92,y-196,184,48,'rgba(20,8,30,.92)',e.intent.kind==='charge'||e.intent.kind==='special'?'#ffb35c':'rgba(240,171,252,.5)');
+   txt(e.intent.label,x,y-170,15.5,e.intent.kind==='attack'||e.intent.kind==='multi'||e.intent.kind==='special'?'#fda4af':'#e9d5ff','center',true);
+   txt(e.def.kind.toUpperCase()+(e.phase?' · PHASE II':''),x,y-154,10,'#94a3b8','center',true);
+   drawEnemy(e,x,y,s);
+   txt(e.def.name,x,y+118,15,'#fff','center',true);
+   hpBar(x-92,y+126,184,e.hp,e.maxhp,e.block);
+   const sl=statusLine(e.st);if(sl)txt(sl,x,y+162,11.5,'#a5f3fc','center',true);
+   buttons.push({x:x-95,y:y-120,w:190,h:240,cb:()=>{if(C.sel>=0)playCard(C.sel,e);else toast(e.def.name+' — '+e.def.desc+' Intent: '+e.intent.label);}});
+ });
+ // player
+ drawAstronomer(225,338,ch,1.08);
+ txt(ch.name,225,470,16,'#fff','center',true);
+ hpBar(125,478,200,R.hp,R.maxhp,C.block);
+ const psl=statusLine(C.st);if(psl)txt(psl,225,512,12,'#a5f3fc','center',true);
+ if(C.block>0){ctx.strokeStyle='rgba(103,232,249,.65)';ctx.lineWidth=3;ctx.beginPath();ctx.ellipse(225,338,100,138,0,0,6.29);ctx.stroke();}
+ // energy + piles
+ orb(66,566,34,'#0e7490','#a5f3fc');txt(C.energy+'/'+C.maxEnergy,66,574,19,'#fff','center',true);txt('ENERGY',66,616,10,'#a5f3fc','center',true);
+ btn(112,540,86,44,'🂠 Draw '+C.draw.length,()=>{overlay='draw';overlayScroll=0;},{size:12});
+ btn(112,590,86,40,'Discard '+C.discard.length,()=>{overlay='discard';overlayScroll=0;},{size:12});
+ btn(112,636,86,40,'Exhaust '+C.exhaust.length,()=>{overlay='exhaust';overlayScroll=0;},{size:12});
+ // potions
+ R.potions.forEach((p,i)=>{const x=30+i*58;orb(x,150,22,'#3b1d5e','#f0abfc');txt(POTIONS[p].icon,x,158,18,'#fff','center',true);
+   buttons.push({x:x-24,y:126,w:48,h:48,cb:()=>usePotion(i)});});
+ if(R.potions.length)txt('potions',30,190,10,'#94a3b8');
+ // combat log
+ panel(1042,446,224,92,'rgba(5,8,26,.82)');
+ txt('OBSERVATION LOG',1054,466,10.5,'#e8c877','left',true);
+ C.log.slice(-4).forEach((l,i)=>wrap(l,1054,484+i*14,202,10,i===3?'#e2e8f0':'#94a3b8',11));
+ // hand
+ const n=C.hand.length,cw=n>7?112:124,chh=190,total=n*cw-(n-1)*8,startX=622-total/2;
+ C.hand.forEach((inst,i)=>{const x=startX+i*(cw-8),hov=mouse.x>=x&&mouse.x<=x+cw&&mouse.y>=486&&mouse.y<=712;
+   const y=522-(hov?34:0)-(C.sel===i?22:0);
+   drawCard(inst,x,y,cw,chh,{hover:hov,sel:C.sel===i,inHand:true});
+   txt(String(i+1),x+cw/2,y+chh+16,11,'#64748b','center',true);
+   buttons.push({x,y,w:cw,h:chh,cb:()=>{const c=eff(inst);if(needsTarget(c)&&C.enemies.filter(e=>!e.dead).length>1){C.sel=C.sel===i?-1:i;if(C.sel>=0)toast('Choose a target for '+c.name);}else playCard(i,C.enemies.find(e=>!e.dead));}});
+ });
+ btn(1106,552,150,64,C.lock?'···':'END TURN ▸',()=>endTurn(),{gold:!C.lock,dis:C.lock,size:17});
+ txt('E / Space',1181,636,11,'#94a3b8','center');
+ txt('Turn '+C.turn+' · '+C.nodeType.toUpperCase()+' · Act '+actOf(Math.max(0,R.floor)),392,104,13,'#94a3b8','center',true);
+ // particles & floaters
+ for(const p of C.particles){ctx.globalAlpha=1-p.t/p.life;ctx.fillStyle=p.c;ctx.beginPath();ctx.arc(p.x,p.y,p.r,0,6.29);ctx.fill();}
+ ctx.globalAlpha=1;
+ for(const f of C.floaters){ctx.globalAlpha=clamp(1.4-f.t,0,1);txt(f.s,f.x,f.y-f.t*46,19,f.c,'center',true);}
+ ctx.globalAlpha=1;
+}
+
+function afterNode(){saveRun();if(R.floor>=14&&reward&&reward.nodeType==='boss'){endRun(true);return;}screen='map';}
+function drawReward(){
+ background(actOf(Math.max(0,R.floor)));topBar();
+ txt('✦  SPOILS OF THE ORBIT  ✦',640,140,32,'#ffe9a8','center',true);
+ txt('Gold +'+reward.gold+(reward.potion!==null?'   ·   Potion found: '+POTIONS[reward.potion].name:''),640,172,16,'#cfe9ff','center');
+ if(reward.relic){const r=RELICS.find(x=>x.id===reward.relic);
+   panel(440,188,400,64,'rgba(30,20,60,.92)','#e8c877');txt(r.icon+'  '+r.name,640,216,18,'#ffe9a8','center',true);txt(r.desc,640,240,13,'#cfe9ff','center');}
+ txt('Choose a card for your deck',640,292,17,'#fff','center',true);
+ const n=reward.choices.length,cw=210,total=n*cw+(n-1)*24,startX=640-total/2;
+ reward.choices.forEach((id,i)=>{const x=startX+i*(cw+24),hov=mouse.x>=x&&mouse.x<=x+cw&&mouse.y>=312&&mouse.y<=600;
+   drawCard({id,up:false},x,312-(hov?12:0),cw,288,{hover:hov});
+   buttons.push({x,y:312,w:cw,h:288,cb:()=>{R.deck.push({id,up:false});if(reward.relic)addRelic(reward.relic);
+     if(reward.potion!==null&&R.potions.length<3)R.potions.push(reward.potion);
+     toast(DEFS[id].name+' added to your deck.');reward=null;afterNode();}});});
+ btn(540,622,200,48,'Skip card ▸',()=>{if(reward.relic)addRelic(reward.relic);
+   if(reward.potion!==null&&R.potions.length<3)R.potions.push(reward.potion);reward=null;afterNode();},{size:15});
+}
+function genShop(){
+ const rng=R.rng,disc=hasRelic('discount')?.8:1;
+ const seen=new Set();shop={cards:Array.from({length:5},()=>{let c=weightedCard(rng,.05);while(seen.has(c.id))c=weightedCard(rng,.05);seen.add(c.id);return{id:c.id,price:Math.round((c.rarity==='rare'?150:c.rarity==='uncommon'?90:55)*disc),sold:false};}),
+  relic:(()=>{const r=randomRelic(rng);return r?{id:r.id,price:Math.round(170*disc),sold:false}:null;})(),
+  potion:{id:Math.floor(rng()*4),price:Math.round(45*disc),sold:false},
+  removePrice:Math.round(75*disc),rerolls:2,removeMode:false};
+}
+function drawShop(){
+ background(actOf(Math.max(0,R.floor)));topBar();
+ txt('THE COMET MARKET',640,128,30,'#ffe9a8','center',true);
+ txt('It exists only while the comet passes. Your gold: '+R.gold,640,156,15,'#cfe9ff','center');
+ shop.cards.forEach((it,i)=>{const x=64+i*238,y=182;
+   if(it.sold){panel(x,y,214,288);txt('SOLD',x+107,y+150,22,'#64748b','center',true);}
+   else{const hov=mouse.x>=x&&mouse.x<=x+214&&mouse.y>=y&&mouse.y<=y+288;
+     drawCard({id:it.id,up:false},x,y-(hov?8:0),214,288,{hover:hov,price:it.price});
+     buttons.push({x,y,w:214,h:288,cb:()=>{if(R.gold>=it.price){R.gold-=it.price;it.sold=true;R.deck.push({id:it.id,up:false});toast(DEFS[it.id].name+' purchased.');sfx('buy');}else{toast('Not enough gold.');sfx('bad');}}});}});
+ // bottom row services
+ if(shop.relic&&!shop.relic.sold){const r=RELICS.find(x=>x.id===shop.relic.id);
+   btn(64,492,360,76,r.icon+' '+r.name+' — 🪙'+shop.relic.price,()=>{if(R.gold>=shop.relic.price){R.gold-=shop.relic.price;shop.relic.sold=true;addRelic(r.id);sfx('buy');}else toast('Not enough gold.');},{size:15});
+   panel(84,574,320,26,'rgba(5,8,26,.88)');txt(r.desc,244,592,12,'#cfe9ff','center');}
+ else btn(64,492,360,76,'Relic sold out',()=>{},{dis:true});
+ if(!shop.potion.sold)btn(448,492,250,76,POTIONS[shop.potion.id].icon+' '+POTIONS[shop.potion.id].name+' — 🪙'+shop.potion.price,
+   ()=>{if(R.gold>=shop.potion.price&&R.potions.length<3){R.gold-=shop.potion.price;shop.potion.sold=true;R.potions.push(shop.potion.id);sfx('buy');}else toast(R.potions.length>=3?'Potion belt full.':'Not enough gold.');},{size:14});
+ else btn(448,492,250,76,'Potion sold out',()=>{},{dis:true});
+ btn(722,492,250,76,'✂ Remove a card — 🪙'+shop.removePrice,()=>{if(R.gold>=shop.removePrice){overlay='remove';overlayScroll=0;}else toast('Not enough gold.');},{size:14});
+ btn(996,492,220,76,'🎲 Reroll ('+shop.rerolls+') — 🪙30',()=>{if(shop.rerolls>0&&R.gold>=30){R.gold-=30;shop.rerolls--;const keep=shop.rerolls;genShop();shop.rerolls=keep;sfx('buy');}else toast('Cannot reroll.');},{size:14});
+ btn(500,616,280,54,'Leave the market ▸',()=>{screen='map';saveRun();},{gold:true,size:16});
+}
+function drawRest(){
+ background(actOf(Math.max(0,R.floor)));topBar();
+ drawAstronomer(300,360,CHARS[R.char],1.25);
+ txt('☾  THE QUIET OBSERVATORY',640,150,30,'#e0e7ff','center',true);
+ txt('Dust motes drift like slow stars. For a moment, nothing is falling.',640,182,15,'#a5b4fc','center');
+ const healAmt=Math.round(R.maxhp*.3);
+ btn(520,250,440,72,'♥ Rest — heal '+healAmt+' HP',()=>{R.hp=Math.min(R.maxhp,R.hp+healAmt);toast('You rest beneath a patient sky.');sfx('heal');screen='map';saveRun();},{size:17});
+ btn(520,340,440,72,'⬆ Smith — upgrade a card',()=>{overlay='upgrade';overlayScroll=0;},{size:17});
+ btn(520,430,440,72,'✦ Meditate — +5 max HP, gain a random card',()=>{R.maxhp+=5;R.hp+=5;const c=weightedCard(R.rng,.1);R.deck.push({id:c.id,up:false});toast('Meditation reveals: '+c.name);sfx('heal');screen='map';saveRun();},{size:16});
+ txt('Current HP '+R.hp+' / '+R.maxhp+' · Deck '+R.deck.length+' cards',740,548,14,'#cfe9ff','center');
+}
+function applyEvent(code){
+ const rng=R.rng;let out='';
+ const gainCard=(rar)=>{const pool=rar?POOL.filter(c=>c.rarity===rar):POOL;const c=pick(pool,rng);R.deck.push({id:c.id,up:false});return c.name;};
+ const upRandom=(n)=>{const cand=R.deck.filter(c=>!c.up);for(let i=0;i<n&&cand.length;i++){pick(cand,rng).up=true;}return 'A card shines brighter.';};
+ switch(code){
+  case 'rareHp':R.hp=Math.max(1,R.hp-6);out='You gain '+gainCard('rare')+'. The warning costs 6 HP.';break;
+  case 'gold55':R.gold+=55;out='+55 gold.';break;case 'gold90':R.gold+=90;out='+90 gold.';break;
+  case 'gold70':R.gold+=70;out='+70 gold.';break;case 'gold65':R.gold+=65;out='+65 gold.';break;
+  case 'gold30':R.gold+=30;out='+30 gold.';break;case 'gold25':R.gold+=25;out='+25 gold.';break;
+  case 'upgrade':out=upRandom(1);break;case 'upgrade2':out=upRandom(2);break;
+  case 'upgradeHp':R.hp=Math.max(1,R.hp-4);out=upRandom(1)+' (-4 HP)';break;
+  case 'relicCurse':{const r=randomRelic(rng);if(r)addRelic(r.id);R.deck.push({id:'curse-of-static',up:false});out='A relic, and a Curse of Static joins your deck.';break;}
+  case 'relic':{const r=randomRelic(rng);if(r)addRelic(r.id);out=r?'You gain '+r.name+'.':'No relics remain.';break;}
+  case 'heal16':R.hp=Math.min(R.maxhp,R.hp+16);out='Healed 16 HP.';break;
+  case 'heal10':R.hp=Math.min(R.maxhp,R.hp+10);out='Healed 10 HP.';break;
+  case 'heal12':R.hp=Math.min(R.maxhp,R.hp+12);out='Healed 12 HP.';break;
+  case 'heal14':R.hp=Math.min(R.maxhp,R.hp+14);out='Healed 14 HP.';break;
+  case 'heal18':R.hp=Math.min(R.maxhp,R.hp+18);out='Healed 18 HP.';break;
+  case 'trade':{const i=Math.floor(rng()*R.deck.length);const removed=DEFS[R.deck[i].id].name;R.deck.splice(i,1);out='Traded '+removed+' for '+gainCard('uncommon')+'.';break;}
+  case 'eliteFight':eventState=null;startCombat('elite');return;
+  case 'bloodMax':R.hp=Math.max(1,R.hp-8);R.maxhp+=6;out='-8 HP, +6 max HP. The ninth candle burns.';break;
+  case 'buyRelic':if(R.gold>=50){R.gold-=50;const r=randomRelic(rng);if(r)addRelic(r.id);out=r?'You gain '+r.name+'.':'No relics remain.';}else out='You cannot afford it.';break;
+  case 'rare':out='You gain '+gainCard('rare')+'.';break;
+  case 'goldCurse':R.gold+=70;R.deck.push({id:'curse-of-static',up:false});out='+70 gold and a Curse of Static.';break;
+  case 'potions':if(R.gold>=40){R.gold-=40;for(let i=0;i<2&&R.potions.length<3;i++)R.potions.push(Math.floor(rng()*4));out='Two vials clink in your belt.';}else out='Not enough gold.';break;
+  case 'potions3':for(let i=0;i<3&&R.potions.length<3;i++)R.potions.push(Math.floor(rng()*4));out='Your belt is full of starlight.';break;
+  case 'gamble':if(rng()<.5){R.gold+=100;out='The haggling works! +100 gold.';}else{R.hp=Math.max(1,R.hp-10);out='It does not. -10 HP.';}break;
+  case 'chronoCard':{const c=pick(POOL.filter(x=>x.arch==='Chrono'),rng);R.deck.push({id:c.id,up:false});out='You gain '+c.name+'.';break;}
+  case 'gravityCard':{const c=pick(POOL.filter(x=>x.arch==='Gravity'),rng);R.deck.push({id:c.id,up:false});out='You gain '+c.name+'.';break;}
+  case 'powerCard':{const c=pick(POOL.filter(x=>x.type==='Power'),rng);R.deck.push({id:c.id,up:false});out='You gain '+c.name+'.';break;}
+  case 'remove2':R.hp=Math.max(1,R.hp-5);for(let i=0;i<2&&R.deck.length>5;i++)R.deck.splice(Math.floor(rng()*R.deck.length),1);out='Two memories sink. -5 HP.';break;
+  case 'healFullCurse':R.hp=R.maxhp;R.deck.push({id:'curse-of-static',up:false});out='Fully healed. Something static follows you.';break;
+  case 'tollGold':if(R.gold>=100){R.gold-=100;out='You gain '+gainCard('rare')+'.';}else out='You cannot pay.';break;
+  case 'tollMemory':{const i=Math.floor(rng()*R.deck.length);R.deck.splice(i,1);R.gold+=60;out='A memory fades. +60 gold.';break;}
+  case 'longRoad':R.hp=Math.max(1,R.hp-7);R.gold+=40;out='The long road: -7 HP, +40 gold.';break;
+  case 'shakeTree':R.gold+=80;R.hp=Math.max(1,R.hp-6);out='+80 gold, -6 HP. Worth it.';break;
+  default:out='The sky keeps its secret.';
+ }
+ eventState.done=out;sfx('event');saveRun();
+}
+function drawEvent(){
+ background(actOf(Math.max(0,R.floor)));topBar();
+ const ev=eventState.ev;
+ panel(290,120,700,470,'rgba(8,12,34,.92)','#5cf2c8');
+ txt('?',640,190,44,'#5cf2c8','center',true);
+ txt(ev.title,640,238,27,'#fff','center',true);
+ wrap(ev.text,390,272,500,16,'#cfe9ff',22,'center');
+ if(eventState.done){wrap(eventState.done,390,350,500,17,'#ffe9a8',23,'center');
+   btn(500,470,280,54,'Continue ▸',()=>{eventState=null;screen='map';saveRun();},{gold:true,size:16});}
+ else ev.choices.forEach((ch,i)=>{btn(390,336+i*76,500,62,ch[0],()=>applyEvent(ch[2]),{size:16});
+   txt(ch[1],640,336+i*76+82,12,'#94a3b8','center');});
+}
+function drawTreasure(){
+ background(actOf(Math.max(0,R.floor)));topBar();
+ txt('✦  A CACHE BETWEEN ORBITS  ✦',640,150,30,'#ffb35c','center',true);
+ txt('Choose one reward',640,186,16,'#cfe9ff','center');
+ const opts=[];
+ if(treasure.relic){const r=RELICS.find(x=>x.id===treasure.relic);opts.push([r.icon+' '+r.name,r.desc,()=>addRelic(r.id)]);}
+ opts.push(['🪙 '+treasure.gold+' gold','Cold, honest, spendable.',()=>{R.gold+=treasure.gold;}]); 
+ opts.push(['🂠 '+DEFS[treasure.card].name,'A '+DEFS[treasure.card].rarity+' '+DEFS[treasure.card].arch+' card for your deck.',()=>R.deck.push({id:treasure.card,up:false})]);
+ opts.forEach((o,i)=>{const x=150+i*340;panel(x,240,300,220,'rgba(20,16,50,.92)','#ffb35c');
+   wrap(o[0],x+24,310,252,20,'#ffe9a8',24,'center',true);wrap(o[1],x+28,366,244,14,'#cfe9ff',19,'center');
+   buttons.push({x,y:240,w:300,h:220,cb:()=>{o[2]();treasure=null;screen='map';saveRun();sfx('buy');}});});
+}
+function drawEnd(){
+ background(endInfo.won?3:1);
+ txt(endInfo.won?'☉  THE ARCHIVE IS YOURS  ☉':'THE STARS GO DARK',640,110,40,endInfo.won?'#ffe9a8':'#fda4af','center',true);
+ txt(endInfo.won?'You reached perihelion and wrote your name in light.':'Floor '+(endInfo.floor+1)+' claims another astronomer.',640,146,16,'#cfe9ff','center');
+ panel(240,176,800,330,'rgba(8,12,34,.92)',endInfo.won?'#e8c877':'#fb7185');
+ const st=endInfo.stats;
+ const lines=[['Astronomer',CHARS[endInfo.char].name+' · '+DIFFS[endInfo.diff].name+' · Seed '+endInfo.seed],
+  ['Score',endInfo.score],['Archive shards earned','+'+endInfo.gain],
+  ['Kills / Elites / Bosses',st.kills+' / '+st.elites+' / '+st.bosses],
+  ['Cards played / Damage dealt',st.cardsPlayed+' / '+st.damage],
+  ['Final deck',endInfo.deck.length+' cards'],['Relics',endInfo.relics.length?endInfo.relics.map(id=>RELICS.find(r=>r.id===id).name).join(', '):'none'],
+  ['New unlocks',endInfo.unlocks.length?endInfo.unlocks.join(', '):'none']];
+ lines.forEach((l,i)=>{txt(l[0],290,222+i*36,14,'#94a3b8');wrap(String(l[1]),540,222+i*36,460,14.5,'#fff',17);});
+ btn(390,536,500,60,'▶  NEW RUN',()=>{screen='title';R=null;endInfo=null;},{gold:true,size:19});
+ txt('Archive total: '+meta.archive+' shards · Wins '+meta.wins+' / '+meta.runs+' runs · Best '+meta.best,640,636,14,'#94a3b8','center');
+}
+/* ---------- overlays ---------- */
+function drawOverlay(){
+ if(!overlay)return;
+ ctx.fillStyle='rgba(2,4,14,.78)';ctx.fillRect(0,0,W,H);
+ if(overlay==='help'){panel(340,90,600,540,'rgba(8,12,34,.97)','#67e8f9');
+   txt('HOW TO PLAY',640,140,26,'#ffe9a8','center',true);
+   const lines=['Click a card, then click a target enemy. Cards without a target play immediately.',
+   'Keys 1–9 select/play hand cards · E or Space ends your turn · Esc closes panels · M mutes.',
+   'Enemy intent is shown above each enemy: ⚔ damage, ⬆ buff, ☠ debuff, ◉ charging a nova.',
+   'Vulnerable: +50% damage taken. Weak: -25% damage dealt. Marked: bonus damage from attacks.',
+   'Starfire burns each turn. Slow reduces enemy damage. Reflect returns damage to attackers.',
+   'Climb 15 floors in 3 acts. Elites and bosses drop relics. Rest, shop, and events shape your deck.',
+   'Archetypes — Orbit: Retain combos · Gravity: Mark/control · Nova: Exhaust burst · Chrono: draw/energy · Prism: Block/reflect.',
+   'Same seed = same map, enemies, rewards and shuffles before your choices.'];
+   let y=186;for(const l of lines)y=wrap('•  '+l,390,y,500,15,'#dbeafe',20)+16;
+   btn(540,556,200,48,'Close',()=>overlay=null,{gold:true});return;}
+ if(overlay==='meta'){panel(340,90,600,540,'rgba(8,12,34,.97)','#e8c877');
+   txt('🏛 THE ARCHIVE — META',640,140,25,'#ffe9a8','center',true);
+   const lines=['Archive shards: '+meta.archive,'Runs: '+meta.runs+'   Wins: '+meta.wins+'   Best score: '+meta.best,
+   'Unlocks: '+(meta.unlocks.length?meta.unlocks.join(', '):'none yet'),
+   'Achievements: '+(meta.ach.length?meta.ach.join(', '):'none yet'),'',
+   'Earn shards from every run. 150 shards unlock Perihelion difficulty;',
+   'winning unlocks Event Horizon. Defeat 3 elites in a run for Elite Hunter.','',
+   'Content: '+POOL.length+' draftable cards · '+ENEMIES.length+' enemy types · '+ELITES.length+' elites · '+BOSSES.length+' bosses',
+   RELICS.length+' relics · '+EVENTS.length+' events · 3 astronomers · 4 difficulties'];
+   lines.forEach((l,i)=>txt(l,640,196+i*34,15.5,'#dbeafe','center'));
+   btn(540,556,200,48,'Close',()=>overlay=null,{gold:true});return;}
+ if(overlay==='relics'){panel(290,80,700,560,'rgba(8,12,34,.97)','#e8c877');
+   txt('RELICS ('+R.relics.length+')',640,126,24,'#ffe9a8','center',true);
+   if(!R.relics.length)txt('No relics yet. Elites, treasure, shops and events grant them.',640,220,15,'#94a3b8','center');
+   R.relics.forEach((id,i)=>{const r=RELICS.find(x=>x.id===id);const x=330+(i%2)*340,y=160+Math.floor(i/2)*64;
+     orb(x+22,y+22,20,'#1e2a5e','#e8c877');txt(r.icon,x+22,y+29,17,'#ffe9a8','center',true);
+     txt(r.name,x+54,y+18,14.5,'#fff','left',true);wrap(r.desc,x+54,y+38,260,12,'#94a3b8',14);});
+   btn(540,566,200,48,'Close',()=>overlay=null,{gold:true});return;}
+ // card list overlays: deck/draw/discard/exhaust/remove/upgrade
+ let list=[],title='';
+ if(overlay==='deck'){list=R.deck;title='YOUR DECK ('+list.length+')';}
+ if(overlay==='draw'){list=C?C.draw:[];title='DRAW PILE ('+list.length+')';}
+ if(overlay==='discard'){list=C?C.discard:[];title='DISCARD PILE ('+list.length+')';}
+ if(overlay==='exhaust'){list=C?C.exhaust:[];title='EXHAUST PILE ('+list.length+')';}
+ if(overlay==='remove'){list=R.deck;title='REMOVE A CARD — 🪙'+shop.removePrice;}
+ if(overlay==='upgrade'){list=R.deck;title='UPGRADE A CARD';}
+ panel(90,56,1100,608,'rgba(8,12,34,.97)','#67e8f9');
+ txt(title,640,100,24,'#ffe9a8','center',true);
+ const perPage=12,page=clamp(Math.floor(overlayScroll),0,Math.max(0,Math.ceil(list.length/perPage)-1));
+ list.slice(page*perPage,page*perPage+perPage).forEach((inst,i)=>{
+   const x=130+(i%6)*176,y=122+Math.floor(i/6)*252;
+   drawCard(inst,x,y,164,232,{hover:mouse.x>=x&&mouse.x<=x+164&&mouse.y>=y&&mouse.y<=y+232});
+   if(overlay==='remove')buttons.push({x,y,w:164,h:232,cb:()=>{const idx=R.deck.indexOf(inst);R.deck.splice(idx,1);R.gold-=shop.removePrice;shop.removePrice+=25;overlay=null;toast(DEFS[inst.id].name+' removed from your deck.');sfx('buy');}});
+   if(overlay==='upgrade'&&!inst.up)buttons.push({x,y,w:164,h:232,cb:()=>{inst.up=true;overlay=null;toast(DEFS[inst.id].name+' upgraded!');sfx('heal');screen='map';saveRun();}});
+ });
+ if(list.length>perPage){btn(430,606,150,42,'◀ Prev',()=>overlayScroll=Math.max(0,page-1),{size:14});
+   txt('Page '+(page+1)+' / '+Math.ceil(list.length/perPage),640,634,13,'#94a3b8','center');
+   btn(700,606,150,42,'Next ▶',()=>overlayScroll=Math.min(Math.ceil(list.length/perPage)-1,page+1),{size:14});}
+ btn(1020,606,140,42,'Close',()=>overlay=null,{gold:true,size:14});
+}
+
+/* ---------- audio ---------- */
+function initAudio(){
+ if(audioCtx){if(audioCtx.state==='suspended')audioCtx.resume();return;}
+ try{audioCtx=new (window.AudioContext||window.webkitAudioContext)();}catch(e){return;}
+ let step=0;const notes=[220,261.63,329.63,392,329.63,261.63];
+ ambientTimer=setInterval(()=>{if(muted||!audioCtx)return;tone(notes[step%notes.length],1.6,'sine',.035);if(step%4===0)tone(110,3.2,'triangle',.03);step++;},1400);
+}
+function tone(freq,dur,type='sine',vol=.12,slide=0){
+ if(!audioCtx||muted)return;const t=audioCtx.currentTime,o=audioCtx.createOscillator(),g=audioCtx.createGain();
+ o.type=type;o.frequency.setValueAtTime(freq,t);if(slide)o.frequency.exponentialRampToValueAtTime(Math.max(30,freq+slide),t+dur);
+ g.gain.setValueAtTime(vol*volume,t);g.gain.exponentialRampToValueAtTime(.0001,t+dur);
+ o.connect(g);g.connect(audioCtx.destination);o.start(t);o.stop(t+dur+.02);
+}
+function sfx(kind){
+ if(!audioCtx||muted)return;
+ const map={ui:[660,.08,'sine',.06],node:[440,.18,'triangle',.09,220],draw:[520,.07,'sine',.045,160],
+  card:[740,.14,'triangle',.09,300],hit:[180,.16,'sawtooth',.10,-90],hurt:[140,.22,'sawtooth',.12,-60],
+  block:[320,.12,'square',.06],bad:[160,.18,'square',.07,-40],kill:[880,.35,'triangle',.11,-500],
+  buff:[520,.25,'sine',.08,320],debuff:[300,.3,'sine',.09,-160],charge:[220,.5,'sawtooth',.06,440],
+  potion:[620,.2,'sine',.09,260],buy:[880,.16,'triangle',.09,220],heal:[523,.4,'sine',.09,262],
+  event:[392,.35,'triangle',.09,196],end:[330,.15,'triangle',.07,-80],
+  victory:[523,.5,'triangle',.11,523],defeat:[220,.8,'sine',.11,-110]};
+ const m=map[kind];if(m)tone(m[0],m[1],m[2],m[3],m[4]||0);
+ if(kind==='victory')setTimeout(()=>tone(784,.6,'triangle',.1,392),180);
+}
+/* ---------- staging for screenshots (real gameplay states) ---------- */
+function staging(shot,seed){
+ startRun(shot==='boss'?2:0,1,seed);msg='';msgT=0;
+ try{localStorage.removeItem('perihelion_run');}catch(e){}
+ R.gold=286;R.hp=64;R.maxhp=82;
+ ['relic0','relic1','relic3','relic5','relic8','relic12'].forEach(id=>{if(!R.relics.includes(id))R.relics.push(id);});
+ R.deck.push({id:'orbit-10',up:true},{id:'gravity-10',up:false},{id:'nova-4',up:true},{id:'chrono-10',up:false},{id:'prism-11',up:true},{id:'orbit-4',up:false});
+ R.potions=[0,2,3];
+ if(shot==='map'){
+   R.floor=7;let cur=R.map[0][0];cur.visited=true;
+   for(let f=1;f<=7;f++){const nxt=cur.next.map(nodeById);cur=nxt[Math.min(f%nxt.length,nxt.length-1)];cur.visited=true;}
+   R.pos=cur.id;R.stats.kills=14;R.stats.elites=2;screen='map';return;
+ }
+ if(shot==='shop'||shot==='reward'){
+   R.floor=8;genShop();screen='shop';return;
+ }
+ if(shot==='boss'){
+   R.floor=14;R.pos=R.map[14][0].id;R.map[14][0].visited=true;
+   startCombat('boss');
+   C.enemies[0].hp=Math.round(C.enemies[0].maxhp*.58);C.enemies[0].st={star:4,mark:2,vul:1,str:2};
+   C.enemies[0].intent={kind:'charge',dmg:0,hits:1,label:'◉ CHARGING NOVA…'};C.enemies[0].charge=1;
+   C.hand=[{id:'nova-10',up:true},{id:'orbit-10',up:true},{id:'chrono-3',up:false},{id:'prism-8',up:true},{id:'gravity-10',up:false},{id:'nova-4',up:true},{id:'orbit-1',up:false}];
+   C.energy=4;C.block=14;C.st={str:2,dex:1,thorns:3,regen:2};C.turn=6;
+   log(C.enemies[0].def.name+' turns its lens toward you.');log('Nova charge telegraphed — brace or burst!');
+   burst(850,292,'#f0abfc',36);return;
+ }
+ // cover: rich late-act combat, three enemies
+ R.floor=9;R.pos=R.map[9][1].id;R.map[9][1].visited=true;R.stats.kills=19;R.stats.elites=3;
+ startCombat('battle');
+ const rng=mulberry(seed+'|cover');
+ C.enemies=[ENEMIES[0],ENEMIES[3],ENEMIES[8]].map(d=>makeEnemy(d,rng,1.55));
+ C.enemies[0].intent={kind:'attack',dmg:14,hits:1,label:'⚔ 14'};C.enemies[0].st={mark:3,vul:2};
+ C.enemies[1].intent={kind:'multi',dmg:7,hits:3,label:'⚔ 7×3'};C.enemies[1].st={star:5,weak:1};C.enemies[1].hp=Math.round(C.enemies[1].maxhp*.62);
+ C.enemies[2].intent={kind:'charge',dmg:0,hits:1,label:'◉ CHARGING…'};C.enemies[2].charge=1;C.enemies[2].block=12;
+ C.hand=[{id:'orbit-10',up:true},{id:'gravity-4',up:false},{id:'nova-10',up:true},{id:'chrono-12',up:false},{id:'prism-11',up:true},{id:'orbit-2',up:false},{id:'gravity-10',up:true}];
+ C.energy=4;C.maxEnergy=4;C.block=18;C.st={str:2,dex:2,thorns:3,regen:2};C.turn=4;
+ log('Orbital Resonance echoes through the dome.');log('Nebula Roc burns with Starfire 5.');log('Meteor Shepherd is charging a nova!');
+ burst(548,282,'#38e1ff',30);burst(1072,282,'#ffb35c',30);burst(225,338,'#5cf2c8',22);
+ floater(548,472,'MARKED + VULNERABLE','#a5f3fc');floater(810,472,'STARFIRE 5','#ffb35c');
+}
+/* ---------- input & loop ---------- */
+function toGame(ev){const r=cv.getBoundingClientRect();return{x:(ev.clientX-r.left)/r.width*W,y:(ev.clientY-r.top)/r.height*H};}
+cv.addEventListener('mousemove',ev=>{mouse=toGame(ev);});
+cv.addEventListener('click',ev=>{mouse=toGame(ev);initAudio();
+ for(let i=buttons.length-1;i>=0;i--){const b=buttons[i];
+   if(!b.dis&&mouse.x>=b.x&&mouse.x<=b.x+b.w&&mouse.y>=b.y&&mouse.y<=b.y+b.h){b.cb();return;}}});
+cv.addEventListener('touchstart',ev=>{const t=ev.touches[0];mouse=toGame(t);},{passive:true});
+addEventListener('keydown',ev=>{
+ initAudio();
+ if(ev.key==='Escape'){overlay=null;if(C)C.sel=-1;return;}
+ if(ev.key==='m'||ev.key==='M'){muted=!muted;toast(muted?'Sound muted':'Sound on');return;}
+ if(screen==='combat'&&C&&!overlay){
+   if(ev.key==='e'||ev.key==='E'||ev.key===' '){ev.preventDefault();endTurn();}
+   const n=parseInt(ev.key);if(n>=1&&n<=C.hand.length){const c=eff(C.hand[n-1]);
+     if(needsTarget(c)&&C.enemies.filter(e=>!e.dead).length>1){C.sel=n-1;toast('Choose a target for '+c.name);}
+     else playCard(n-1,C.enemies.find(e=>!e.dead));}
+ }
+});
+let last=performance.now();
+function frame(now){
+ const dt=Math.min(.05,(now-last)/1000);last=now;time+=dt;
+ if(flash>0)flash=Math.max(0,flash-dt*1.6);if(bannerT>0)bannerT-=dt;if(msgT>0)msgT-=dt;
+ if(C){for(const p of C.particles){p.t+=dt;p.x+=p.vx*dt;p.y+=p.vy*dt;p.vy+=130*dt;}
+   C.particles=C.particles.filter(p=>p.t<p.life);
+   for(const f of C.floaters)f.t+=dt;C.floaters=C.floaters.filter(f=>f.t<1.5);
+   for(const e of C.enemies)if(e.flash>0)e.flash=Math.max(0,e.flash-dt*2.4);}
+ buttons=[];
+ ctx.save();
+ if(shake>0){ctx.translate((Math.random()-.5)*shake,(Math.random()-.5)*shake);shake=Math.max(0,shake-dt*26);}
+ if(screen==='title')drawTitle();
+ else if(screen==='map')drawMap();
+ else if(screen==='combat'&&C)drawCombat();
+ else if(screen==='reward'&&reward)drawReward();
+ else if(screen==='shop'&&shop)drawShop();
+ else if(screen==='rest')drawRest();
+ else if(screen==='event'&&eventState)drawEvent();
+ else if(screen==='treasure'&&treasure)drawTreasure();
+ else if((screen==='victory'||screen==='defeat')&&endInfo)drawEnd();
+ else drawTitle();
+ ctx.restore();
+ drawOverlay();
+ if(bannerT>0){ctx.fillStyle='rgba(5,8,26,'+clamp(bannerT,0,.72)+')';ctx.fillRect(0,300,W,92);
+   txt(bannerText,640,358,42,'#ffe9a8','center',true);}
+ if(msgT>0&&msg){panel(340,664,600,42,'rgba(5,8,26,.92)','#e8c877');txt(msg,640,691,14.5,'#ffe9a8','center',true);}
+ requestAnimationFrame(frame);
+}
+const params=new URLSearchParams(location.search);
+if(params.get('shot'))staging(params.get('shot'),params.get('seed')||'PERIHELION-4242');
+else if(params.get('seed'))seedText=params.get('seed');
+requestAnimationFrame(frame);
+</script></body></html>
